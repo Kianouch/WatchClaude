@@ -1,0 +1,54 @@
+plugins { id 'com.android.application' }
+
+// Numéro de version : à changer ici seulement (0.1, 0.2, 0.3…).
+// Le code interne Android en est déduit : 0.3 -> 3, 1.2 -> 102.
+def appVersion = '0.1'
+def (vMajor, vMinor) = appVersion.tokenize('.').collect { it as int }
+
+android {
+    namespace 'net.kianouch.watchclaude'
+    compileSdk 37
+    compileSdkMinor 2
+
+    defaultConfig {
+        applicationId 'net.kianouch.watchclaude'
+        minSdk 30          // Wear OS 3 et plus (Galaxy Watch 4 et suivantes)
+        targetSdk 35
+        versionCode vMajor * 100 + vMinor
+        versionName appVersion
+        // Wear OS exige le 64 bits ; la Galaxy Watch Ultra 2 est en arm64.
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    // La clé de signature n'est PAS dans le dépôt : la compilation GitHub la reçoit
+    // via les Secrets du dépôt (voir README, section « Clé de signature »).
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('KEYSTORE_PATH') ?: 'keystore-absent.jks')
+            storePassword System.getenv('KEYSTORE_PASSWORD')
+            keyAlias System.getenv('KEY_ALIAS')
+            keyPassword System.getenv('KEY_PASSWORD')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    packaging {
+        jniLibs { useLegacyPackaging true }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Moteur Firefox embarqué (canal stable) : le navigateur de la montre ne suffit pas pour claude.ai.
+    implementation 'org.mozilla.geckoview:geckoview:+'
+}
