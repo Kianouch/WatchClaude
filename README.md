@@ -45,7 +45,7 @@ Wear OS n'installe pas une APK téléchargée depuis la montre : il faut l'envoy
 
 Comme OttoClaude, la compilation lit quatre Secrets du dépôt (Settings > Secrets and variables > Actions) :
 `KEYSTORE_BASE64` (le fichier .jks encodé en base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
-Sans eux, la compilation s'arrête avec « Secret KEYSTORE_BASE64 manquant ». On peut reprendre les mêmes valeurs que pour OttoClaude.
+Sans eux, la compilation s'arrête avec « Secret KEYSTORE_BASE64 manquant ». WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver précieusement, sans elle plus aucune mise à jour ne s'installe par-dessus l'appli.
 
 ## Mises à jour
 
