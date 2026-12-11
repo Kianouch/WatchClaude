@@ -1,11 +1,11 @@
-# WatchClaude : installation et connexion à claude.ai depuis l'ordinateur (Windows, PowerShell).
+# WatchClaude : installation et réglages depuis l'ordinateur (Windows, PowerShell).
 #
 # Lancer dans PowerShell :
 #   irm https://raw.githubusercontent.com/Kianouch/WatchClaude/main/install.ps1 | iex
 #
-# Étapes : connexion ADB sans fil à la montre, téléchargement de la dernière version (bonne
-# architecture), installation, puis connexion à claude.ai : e-mail tapé ici, code (ou lien) reçu
-# par mail collé ici. Rien à taper sur la montre.
+# Étapes : connexion ADB sans fil à la montre, téléchargement de la dernière version, installation,
+# clé API (saisie masquée), puis, si tu veux, la mémoire importée (adresse + jeton en lecture seule).
+# Rien à taper sur la montre. Aucune donnée personnelle dans ce script ni dans le dépôt.
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # téléchargements bien plus rapides sans la barre de progression
@@ -172,37 +172,14 @@ Say "WatchClaude $($release.tag_name) installé." Green
 
 # ---------------------------------------------------------------- 4. connexion à claude.ai
 
-Step '4. Connexion à claude.ai'
+Step '4. Clé API'
 
-function Send-ToApp($extra, $value) {
+function Send-ToApp($extras) {
+    # $extras : liste de paires nom/valeur, envoyées à l'appli en une fois (rien n'est affiché).
+    $cmd = "am start -n $Activity"
+    foreach ($k in $extras.Keys) { $cmd += " --es $k '$($extras[$k])'" }
     Wake
-    Shell "am start -n $Activity --es $extra '$value'" | Out-Null
-}
-
-# Suit la connexion sur la montre (journal de l'appli) et affiche chaque étape.
-# Renvoie 'ok', 'code_screen', 'error', 'captcha' ou 'timeout'.
-function Watch-Login($seconds) {
-    $seen = 0
-    $deadline = (Get-Date).AddSeconds($seconds)
-    Write-Host "   Attente de la montre ($seconds s max) " -NoNewline
-    while ((Get-Date) -lt $deadline) {
-        Start-Sleep -Seconds 2
-        Write-Host '.' -NoNewline
-        $lines = @((AdbRun logcat -d -s 'WatchClaude:V') -split "`r?`n" | Where-Object { $_ -match 'WatchClaude' })
-        for ($k = $seen; $k -lt $lines.Count; $k++) {
-            $msg = ($lines[$k] -replace '^.*?WatchClaude\s*:\s*', '')
-            Write-Host ''
-            Say "   montre : $msg" DarkGray
-            if ($msg -match 'page login=false ready=true|logged_in') { return 'ok' }
-            if ($msg -match ' code_screen') { return 'code_screen' }
-            if ($msg -match ' (error|no_field|no_button) ') { return 'error' }
-            if ($msg -match ' captcha') { return 'captcha' }
-        }
-        $seen = $lines.Count
-    }
-    Write-Host ''
-    Say "   Pas de nouvelles de la montre en $seconds s. Regarde son écran : elle est peut-être déjà connectée." Yellow
-    return 'timeout'
+    Shell $cmd | Out-Null
 }
 
 function Read-Secret($question) {
@@ -212,69 +189,33 @@ function Read-Secret($question) {
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
 }
 
+Say 'WatchClaude parle directement à Claude avec ta clé API Anthropic (console.anthropic.com > API Keys).'
+Say 'Elle est enregistrée chiffrée sur la montre uniquement, jamais sur cet ordinateur.'
+while ($true) {
+    $key = Read-Secret 'Colle ta clé API (sk-ant-…, rien = garder celle de la montre)'
+    if (-not $key) { Say 'Clé de la montre conservée.'; break }
+    if ($key -notmatch '^sk-ant-[A-Za-z0-9_\-]+$') { Say "Ça ne ressemble pas à une clé API Anthropic (sk-ant-…). Recopie-la." Yellow; continue }
+    Send-ToApp @{ api_key = $key }
+    $key = $null
+    Say 'Clé envoyée à la montre.' Green
+    break
+}
+
+Step '5. Mémoire importée (facultatif)'
+Say "La montre peut lire un fichier de mémoire/profil privé (ex. memoire.md dans un dépôt GitHub PRIVÉ),"
+Say "vérifié au plus une fois par heure, et téléchargé seulement s'il a changé."
+if (YesNo 'Configurer la mémoire importée ?' $false) {
+    $defaultUrl = 'https://api.github.com/repos/Kianouch/WatchClaude-memory/contents/memoire.md'
+    $url = Ask 'Adresse du fichier' $defaultUrl
+    Say 'Jeton GitHub « fine-grained » en lecture seule sur ce dépôt (github.com > Settings > Developer settings >'
+    Say 'Fine-grained tokens > accès au seul dépôt de mémoire, permission Contents : Read-only).'
+    $tok = Read-Secret 'Colle le jeton (rien = pas de jeton, adresse publique)'
+    Send-ToApp @{ memory_url = $url; memory_token = $tok }
+    $tok = $null
+    Say 'Mémoire configurée : la montre la télécharge maintenant (menu ⋯ > Mémoire pour voir son état).' Green
+}
+
 Wake
 Shell "am start -n $Activity" | Out-Null
-Say 'Chargement de claude.ai sur la montre…'
-Start-Sleep -Seconds 6
-
 Write-Host ''
-Say 'Deux façons de se connecter :'
-Say '  1. Cookie de ton navigateur (le plus simple si tu es déjà connecté à claude.ai sur ce PC)'
-Say '  2. E-mail + code reçu par mail'
-Say '  0. Passer'
-$choice = Ask 'Ton choix' '1'
-$done = $false
-
-if ($choice -eq '1') {
-    Say "Dans Firefox, sur claude.ai : F12 > onglet Stockage > Cookies > https://claude.ai > ligne « sessionKey » : double-clique sur la valeur et copie-la."
-    Say "(Chrome/Edge : F12 > Application > Cookies.) La valeur commence par sk-ant-sid. Elle ne sera ni affichée ni enregistrée."
-    while (-not $done) {
-        $cookie = Read-Secret 'Colle la valeur de sessionKey (rien = annuler)'
-        if (-not $cookie) { break }
-        if ($cookie -notmatch '^sk-ant-') { Say "Ça ne ressemble pas à un sessionKey (sk-ant-…). J'essaie quand même." Yellow }
-        if ($cookie -notmatch '^[A-Za-z0-9_\-]+$') { Say 'La valeur contient des caractères inattendus (espace, guillemet…). Recopie-la.' Yellow; continue }
-        Say 'Cookie reçu, envoi à la montre…'
-        AdbRun logcat -c | Out-Null
-        Send-ToApp 'login_cookie' $cookie
-        $cookie = $null
-        $r = Watch-Login 40
-        if ($r -eq 'ok') { $done = $true; Say 'Connecté à claude.ai sur la montre !' Green }
-        elseif (YesNo 'Sur la montre, la conversation claude.ai est-elle affichée (connexion réussie) ?' $false) { $done = $true }
-        else { Say "Pas de connexion ($r). Vérifie la valeur copiée, ou choisis l'e-mail ensuite." Yellow; if (-not (YesNo 'Réessayer avec un autre cookie ?')) { break } }
-    }
-    if (-not $done) { $choice = if (YesNo "Essayer l'e-mail + code ?") { '2' } else { '0' } }
-}
-
-if ($choice -eq '2' -and -not $done) {
-    $email = Ask 'Ton adresse e-mail claude.ai'
-    if ($email) {
-        AdbRun logcat -c | Out-Null
-        Send-ToApp 'login_email' $email
-        $r = Watch-Login 40
-        switch ($r) {
-            'code_screen' { Say "claude.ai a envoyé le mail. Regarde ta boîte (et les indésirables)." Green }
-            'captcha'     { Say "claude.ai affiche une vérification anti-robot sur la montre : touche-la sur la montre, puis reviens ici." Yellow }
-            'error'       { Say "claude.ai a refusé (voir le message ci-dessus)." Yellow }
-            'ok'          { $done = $true }
-            default       { Say "Pas de confirmation de la page. Le mail est peut-être parti quand même ; regarde ta boîte." Yellow }
-        }
-        while (-not $done) {
-            Write-Host ''
-            $value = Ask 'Colle le code reçu (ou le lien du mail ; "e" pour renvoyer l''e-mail, "q" pour quitter)'
-            if (-not $value -or $value -eq 'q') { break }
-            AdbRun logcat -c | Out-Null
-            if ($value -eq 'e') { Send-ToApp 'login_email' $email; Watch-Login 40 | Out-Null; continue }
-            if ($value -match '^https://') { Send-ToApp 'login_url' $value }
-            else { Send-ToApp 'login_code' ($value -replace '\s', '') }
-            if ((Watch-Login 40) -eq 'ok') { $done = $true; Say 'Connecté à claude.ai sur la montre !' Green }
-            else { Say "Pas encore connecté. Regarde l'écran de la montre." Yellow }
-        }
-    }
-}
-
-Write-Host ''
-if ($done) {
-    Say "C'est prêt. Sur la montre : touche le micro (ou appuie sur la touche choisie) et parle." Green
-} else {
-    Say 'Installation terminée. Pour te connecter plus tard : relance ce script (il ne réinstalle pas si la version est à jour).'
-}
+Say "C'est prêt. Sur la montre : touche le micro (ou appuie sur la touche choisie) et parle." Green

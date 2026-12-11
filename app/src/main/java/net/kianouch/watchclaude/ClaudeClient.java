@@ -62,6 +62,8 @@ final class ClaudeClient {
     private final List<BetaMessageParam> history = new ArrayList<>();
     /** Message système de la conversation en cours, figé à sa première question. */
     private String system;
+    /** Mémoire (importée + « retiens que… ») : prise en compte au début de chaque conversation. */
+    private volatile String memory = "";
     private AnthropicClient client;
     private String clientKey;
     private volatile StreamResponse<BetaRawMessageStreamEvent> current;
@@ -101,7 +103,7 @@ final class ClaudeClient {
         cancelled = false;
         synchronized (this) {
             if (System.currentTimeMillis() - lastUse > IDLE_RESET_MS) reset();
-            if (history.isEmpty() || system == null) system = systemPrompt();
+            if (history.isEmpty() || system == null) system = systemPrompt(memory);
             lastUse = System.currentTimeMillis();
             if (client == null || !apiKey.equals(clientKey)) {
                 client = AnthropicOkHttpClient.builder().apiKey(apiKey).build();
@@ -221,8 +223,13 @@ final class ClaudeClient {
         return s.length() > 90 ? s.substring(0, 87) + "…" : s;
     }
 
-    private static String systemPrompt() {
-        return "Tu es Claude, sur la montre connectée de l'utilisateur (Galaxy Watch, petit écran rond). "
+    /** Le message système reste figé pendant une conversation (sinon la réflexion gardée est invalidée). */
+    void setMemory(String text) {
+        memory = text == null ? "" : text;
+    }
+
+    private static String systemPrompt(String memory) {
+        String base = "Tu es Claude, sur la montre connectée de l'utilisateur (Galaxy Watch, petit écran rond). "
                 + "Il te parle souvent par dictée vocale : devine les mots mal reconnus.\n"
                 + "Réponds en français, directement et brièvement : en général 1 à 4 phrases courtes. "
                 + "Va plus loin seulement s'il le demande.\n"
@@ -231,5 +238,6 @@ final class ClaudeClient {
                 + "Pour la météo, l'actualité ou tout ce qui change, utilise la recherche web.\n"
                 + "Chaque question se termine par l'heure locale entre parenthèses (fuseau "
                 + TimeZone.getDefault().getID() + ") : sers-t'en pour la date et l'heure, sans la répéter.";
+        return memory.isEmpty() ? base : base + "\n\n" + memory;
     }
 }

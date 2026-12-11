@@ -1,5 +1,11 @@
 # Versions
 
+## 0.15
+- **Retour au 100 % API** (ton choix) : le mode claude.ai et son moteur web sont supprimés, ainsi que tout ce qui servait à la connexion web (cookie, e-mail, code). Appli bien plus légère, **une seule APK** pour toutes les montres. On garde Haiku 5.5 par défaut, l'écoute dans l'appli, la lecture à voix haute, l'assistant par défaut, le Wi-Fi proposé avant une mise à jour.
+- **Mémoire de la montre** : « Retiens que… », « Mémorise… », « Souviens-toi que… », « N'oublie pas que… » notent l'information sur la montre (sans appel à l'API). Elle est donnée à Claude au début de chaque conversation. Menu ⋯ > Mémoire : tout voir, oublier un élément, ajouter, tout effacer.
+- **Mémoire importée** (facultative) : un fichier privé (profil, préférences, mémoire) lu à une adresse configurée depuis l'ordinateur, par exemple un dépôt GitHub privé avec un jeton en lecture seule. Vérifiée à l'ouverture de l'appli, au plus une fois par heure, téléchargée seulement si elle a changé : pas de tâche de fond, rien sur la batterie.
+- **Script `install.ps1`** simplifié : connexion ADB, installation, clé API en saisie masquée, puis mémoire importée si tu veux (jeton en saisie masquée).
+
 ## 0.14
 - Script `install.ps1` : plus de blocage possible après le collage du cookie. Chaque commande adb a un délai maximal, une ligne de progression s'affiche pendant l'attente de la montre, et un message clair apparaît si la montre ne répond pas.
 - Journal de connexion de l'appli plus visible (niveau avertissement), pour que le script le lise sur les montres Samsung.

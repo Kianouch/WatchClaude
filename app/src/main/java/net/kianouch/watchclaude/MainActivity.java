@@ -17,7 +17,6 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
-import android.net.Uri;
 import android.os.Looper;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
@@ -54,7 +53,8 @@ import java.util.concurrent.Executors;
  * - ouverture par l'assistant de la montre (si elle le permet) ou par le double appui sur une touche :
  *   la dictée démarre tout de suite ;
  * - menu ⋯ : nouvelle conversation, questions rapides, modèle (Opus / Sonnet / Haiku), lecture à voix
- *   haute, écoute à l'ouverture, taille du texte, clé API, mises à jour.
+ *   haute, écoute à l'ouverture, taille du texte, mémoire, clé API, mises à jour.
+ * Le mode claude.ai (moteur web, 0.9 à 0.14) a été retiré en 0.15 : trop lourd pour la montre.
  */
 public class MainActivity extends Activity {
 
@@ -84,15 +84,7 @@ public class MainActivity extends Activity {
     private static final int REQ_MIC = 3;
     private static final int REQ_ROLE = 4;
     private static final String PREF_ASSIST_NEVER = "assistant_never_ask";
-    private static final String PREF_BACKEND = "backend";          // "web" (claude.ai) ou "api"
     private static final String PREF_WIFI_ASK = "wifi_ask_for_update";
-    private static final String SHORT_SUFFIX = "\n\n(Réponds brièvement : je lis sur l'écran rond d'une montre.)";
-    private static final long REPLY_TIMEOUT_MS = 90_000;
-    private static final long BACKGROUND_CLOSE_MS = 30_000;
-    static final String EXTRA_LOGIN_EMAIL = "login_email";
-    static final String EXTRA_LOGIN_CODE = "login_code";
-    static final String EXTRA_LOGIN_URL = "login_url";
-    static final String EXTRA_LOGIN_COOKIE = "login_cookie";
 
     /** Écran en cours, pour l'avis de mise à jour en arrière-plan (voir Updater). */
     static volatile MainActivity current;
@@ -114,27 +106,7 @@ public class MainActivity extends Activity {
     private boolean waiting;
     private long askId;
 
-    // Mode claude.ai : la page tourne sous l'interface ronde.
-    private WebBackend web;
-    private FrameLayout webContainer;
-    private View watchView;
-    private ImageButton btnBack, btnPageKeyboard;
-    private boolean fullView, fullViewForLogin;
-    private String lastQuestion;
-    private boolean foreground;
-    /** Appli en arrière-plan depuis un moment : on ferme claude.ai pour rendre la mémoire à la montre. */
-    private final Runnable closeWebLater = () -> {
-        // Jamais pendant une connexion en cours : la page du code serait perdue.
-        if (!foreground && !waiting && !fullViewForLogin && web.isStarted()) stopWeb();
-    };
-    private final Runnable startWebLater = () -> {
-        if (foreground && webMode()) startWeb();
-    };
-    private final Runnable replyTimeout = () -> {
-        if (!waiting) return;
-        setWaiting(false);
-        setStatus("Pas de réponse pour l'instant. Menu ⋯ > Voir claude.ai");
-    };
+    private Memory memory;
 
     // ------------------------------------------------------------------ cycle de vie
 
@@ -143,8 +115,9 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         keys = new ApiKeyStore(prefs);
-        setContentView(makeRoot());
-        web = new WebBackend(this, prefs, new WebHost());
+        memory = new Memory(this, prefs);
+        claude.setMemory(memory.context());
+        setContentView(makeWatchView());
         speaker = new Speaker(this);
         voice = new VoiceInput(this, new VoiceCallbacks());
         current = this;
@@ -153,7 +126,7 @@ public class MainActivity extends Activity {
         String a = prefs.getString(PREF_LAST_A, null);
         if (a != null && !claude.isEmpty()) showExchange(q, a);
         else showExchange(null, "Touche le micro et pose ta question.");
-        if (!webMode() && !keys.has()) setStatus("Ajoute ta clé API : menu ⋯ > Clé API");
+        if (!keys.has()) setStatus("Ajoute ta clé API : menu ⋯ > Clé API");
 
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -167,11 +140,10 @@ public class MainActivity extends Activity {
 
         if (savedInstanceState == null) {
             // Au démarrage : proposer de devenir l'assistant par défaut (sinon, écoute directe).
-            // (Sauf ouverture depuis l'ordinateur : clé API, e-mail ou code de connexion.)
+            // (Sauf ouverture depuis l'ordinateur : clé API ou mémoire.)
             Intent in = getIntent();
             boolean fromComputer = in != null && (in.hasExtra(EXTRA_API_KEY)
-                    || in.hasExtra(EXTRA_LOGIN_EMAIL) || in.hasExtra(EXTRA_LOGIN_CODE) || in.hasExtra(EXTRA_LOGIN_URL)
-                    || in.hasExtra(EXTRA_LOGIN_COOKIE));
+                    || in.hasExtra(Memory.EXTRA_URL) || in.hasExtra(Memory.EXTRA_TOKEN));
             if (fromComputer || !maybeOfferDefaultAssistant()) handleIntent(in);
         }
     }
@@ -194,49 +166,28 @@ public class MainActivity extends Activity {
     /** Clé API reçue de l'ordinateur ; ouverture par l'assistant ou le lanceur : on écoute tout de suite. */
     private void handleIntent(Intent intent) {
         if (intent == null) return;
+        // Depuis l'ordinateur (install.ps1) : clé API, adresse et jeton de la mémoire importée.
+        boolean fromComputer = false;
         String key = intent.getStringExtra(EXTRA_API_KEY);
         if (key != null && !key.trim().isEmpty()) {
             intent.removeExtra(EXTRA_API_KEY);
             saveKey(key);
-            return;
+            fromComputer = true;
         }
-        // Connexion depuis l'ordinateur (install.ps1) : adb shell am start ... --es login_email / --es login_code
-        String link = intent.getStringExtra(EXTRA_LOGIN_URL);
-        if (link != null && !link.trim().isEmpty()) {
-            intent.removeExtra(EXTRA_LOGIN_URL);
-            if (!webMode()) prefs.edit().putString(PREF_BACKEND, "web").apply();
-            startWeb();
-            fullViewForLogin = true;
-            showFullView(true);
-            if (web.openClaudeLink(link.trim())) setStatus("Ouverture du lien de connexion…");
-            else toast("Ce lien ne mène pas à claude.ai");
-            return;
+        if (intent.hasExtra(Memory.EXTRA_URL) || intent.hasExtra(Memory.EXTRA_TOKEN)) {
+            String url = intent.getStringExtra(Memory.EXTRA_URL);
+            String tok = intent.getStringExtra(Memory.EXTRA_TOKEN);
+            intent.removeExtra(Memory.EXTRA_URL);
+            intent.removeExtra(Memory.EXTRA_TOKEN);
+            try {
+                memory.configure(url, tok);
+                syncMemory(true);
+            } catch (Exception e) {
+                toast("Mémoire : " + e.getMessage());
+            }
+            fromComputer = true;
         }
-        String cookie = intent.getStringExtra(EXTRA_LOGIN_COOKIE);
-        if (cookie != null && !cookie.trim().isEmpty()) {
-            intent.removeExtra(EXTRA_LOGIN_COOKIE);
-            if (!webMode()) prefs.edit().putString(PREF_BACKEND, "web").apply();
-            startWeb();
-            fullViewForLogin = true;
-            showFullView(true);
-            web.setSessionCookie(cookie.trim());
-            setStatus("Connexion avec le cookie…");
-            return;
-        }
-        String email = intent.getStringExtra(EXTRA_LOGIN_EMAIL);
-        String code = intent.getStringExtra(EXTRA_LOGIN_CODE);
-        if ((email != null && !email.trim().isEmpty()) || (code != null && !code.trim().isEmpty())) {
-            intent.removeExtra(EXTRA_LOGIN_EMAIL);
-            intent.removeExtra(EXTRA_LOGIN_CODE);
-            if (!webMode()) prefs.edit().putString(PREF_BACKEND, "web").apply();
-            startWeb();
-            fullViewForLogin = true;
-            showFullView(true);
-            boolean isCode = code != null && !code.trim().isEmpty();
-            web.loginFill(isCode ? "code" : "email", isCode ? code.trim() : email.trim());
-            setStatus(isCode ? "Envoi du code…" : "Envoi de l'e-mail…");
-            return;
-        }
+        if (fromComputer) return;
         String action = intent.getAction();
         boolean assist = Intent.ACTION_ASSIST.equals(action) || Intent.ACTION_VOICE_COMMAND.equals(action)
                 || "android.intent.action.VOICE_ASSIST".equals(action);
@@ -251,21 +202,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        foreground = true;
-        handler.removeCallbacks(closeWebLater);
-        // L'interface ronde s'affiche d'abord ; claude.ai démarre juste après, sans la bloquer.
-        if (webMode() && !web.isStarted()) handler.postDelayed(startWebLater, 300);
-        updateWebActivity();
-    }
-
-    @Override
-    protected void onStop() {
-        foreground = false;
-        handler.removeCallbacks(startWebLater);
-        updateWebActivity();
-        handler.removeCallbacks(closeWebLater);
-        handler.postDelayed(closeWebLater, BACKGROUND_CLOSE_MS);
-        super.onStop();
+        syncMemory(false);   // au plus une fois par heure, seulement si le fichier a changé
     }
 
     @Override
@@ -276,12 +213,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Vue complète de claude.ai -> retour à la montre ; sinon on met l'appli de côté (la conversation reste).
-        if (fullView) {
-            if (web.canGoBack() && !fullViewForLogin) web.goBack();
-            else showFullView(false);
-            return;
-        }
+        // On met l'appli de côté (la conversation reste).
         speaker.stop();
         moveTaskToBack(true);
     }
@@ -299,7 +231,6 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (current == this) current = null;
         voice.destroy();
-        web.close();
         handler.removeCallbacksAndMessages(null);
         speaker.shutdown();
         super.onDestroy();
@@ -307,203 +238,9 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ interface ronde
 
-    /** Page claude.ai (cachée) + interface ronde + bouton de retour de la vue complète. */
-    private View makeRoot() {
-        FrameLayout all = new FrameLayout(this);
-        all.setBackgroundColor(Color.BLACK);
-        webContainer = new FrameLayout(this);
-        all.addView(webContainer, matchParent());
-        watchView = makeWatchView();
-        all.addView(watchView, matchParent());
-        btnBack = roundButton(R.drawable.ic_back, R.drawable.btn_voice_bg, "Retour à la montre",
-                v -> showFullView(false));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(40), dp(40),
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        lp.bottomMargin = dp(6);
-        all.addView(btnBack, lp);
-        btnBack.setVisibility(View.GONE);
-        // Clavier de l'appli pour écrire dans la page (e-mail, code), si celui de la page ne s'ouvre pas.
-        btnPageKeyboard = roundButton(R.drawable.ic_keyboard, R.drawable.btn_small_bg, "Écrire dans la page",
-                v -> typeIntoPage());
-        FrameLayout.LayoutParams klp = new FrameLayout.LayoutParams(dp(40), dp(40),
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        klp.bottomMargin = dp(6);
-        klp.leftMargin = -dp(96);
-        all.addView(btnPageKeyboard, klp);
-        btnPageKeyboard.setVisibility(View.GONE);
-        return all;
-    }
-
-    /**
-     * La page claude.ai ne travaille que quand on en a besoin : vue complète, réponse en cours ou
-     * premier chargement. Le reste du temps elle est cachée (aucun rendu) et mise en veille par le moteur.
-     */
-    private void updateWebActivity() {
-        if (web == null || !web.isStarted()) return;
-        boolean need = foreground && (fullView || waiting || !web.isReady());
-        web.setActive(need);
-        // Pendant une réponse la page reste rendue (sous l'écran rond) : certaines animations de texte
-        // de claude.ai n'avancent que si la page s'affiche.
-        webContainer.setVisibility(fullView || (waiting && foreground) ? View.VISIBLE : View.INVISIBLE);
-    }
-
-    private boolean webMode() {
-        return "web".equals(prefs.getString(PREF_BACKEND, "web"));
-    }
-
-    /** Mode claude.ai : pas de clé nécessaire. Mode API : il faut la clé. */
+    /** Clé API enregistrée : on peut poser des questions. */
     private boolean canAsk() {
-        return webMode() || keys.has();
-    }
-
-    private void startWeb() {
-        if (!web.isStarted()) {
-            handler.removeCallbacks(startWebLater);
-            webContainer.setVisibility(View.INVISIBLE);
-            webContainer.addView(web.start(), matchParent());
-            if (!waiting) setStatus("Chargement de claude.ai…");
-            updateWebActivity();
-        }
-    }
-
-    private void stopWeb() {
-        showFullView(false);
-        webContainer.removeAllViews();
-        web.close();
-        web = new WebBackend(this, prefs, new WebHost());
-    }
-
-    /** Vue complète de claude.ai (connexion, historique) ou interface de la montre. */
-    private void showFullView(boolean full) {
-        fullView = full && web.isStarted();
-        if (!fullView) fullViewForLogin = false;
-        watchView.setVisibility(fullView ? View.GONE : View.VISIBLE);
-        btnBack.setVisibility(fullView ? View.VISIBLE : View.GONE);
-        btnPageKeyboard.setVisibility(fullView ? View.VISIBLE : View.GONE);
-        updateWebActivity();
-        if (fullView) web.focusPage();
-        else scroll.requestFocus();
-    }
-
-    private void askWeb(String question) {
-        speaker.stop();
-        startWeb();
-        ++askId;
-        lastQuestion = question;
-        showExchange(question, "");
-        scroll.scrollTo(0, 0);
-        if (web.isLogin()) {
-            setStatus("Connecte-toi d'abord à claude.ai");
-            fullViewForLogin = true;
-            showFullView(true);
-            return;
-        }
-        setStatus("Claude réfléchit…");
-        setWaiting(true);
-        handler.removeCallbacks(replyTimeout);
-        handler.postDelayed(replyTimeout, REPLY_TIMEOUT_MS);
-        web.ask(question + SHORT_SUFFIX);
-    }
-
-    /** Saisie native (e-mail, code) envoyée dans le champ de la page, puis validée. */
-    private void typeIntoPage() {
-        promptText(web.isLogin() ? "E-mail ou code reçu" : "Texte à écrire dans la page", "", "Valider", t -> {
-            if (t.isEmpty()) return;
-            web.typeIntoPage(t, true);
-            web.focusPage();
-        });
-    }
-
-    /** On n'affiche pas la consigne « réponds brièvement » ajoutée à la question. */
-    private static String cleanQuestion(String q) {
-        int i = q.indexOf(SHORT_SUFFIX.trim());
-        return (i >= 0 ? q.substring(0, i) : q).trim();
-    }
-
-    private class WebHost implements WebBackend.Host {
-        @Override
-        public void onPageState(boolean login, boolean ready) {
-            updateWebActivity();
-            if (login) {
-                setStatus("Connecte-toi à claude.ai (une seule fois)");
-                if (!fullView) {
-                    fullViewForLogin = true;
-                    showFullView(true);
-                    toast("Connexion : « Continuer avec l'e-mail », puis le code reçu");
-                }
-            } else if (ready) {
-                if (fullViewForLogin) {
-                    showFullView(false);
-                    toast("Connecté !");
-                }
-                CharSequence st = statusText.getText();
-                if (!waiting && (st.toString().startsWith("Chargement") || st.toString().startsWith("Connecte")
-                        || st.toString().startsWith("Pas de réseau"))) setStatus("");
-            }
-        }
-
-        @Override
-        public void onLoginFilled(String kind, boolean ok) {
-            if (!ok) toast("Champ de connexion introuvable : utilise le bouton ⌨");
-            else if ("code".equals(kind)) toast("Code envoyé");
-            else toast("E-mail envoyé : le code arrive dans ta boîte mail");
-        }
-
-        @Override
-        public void onLoginStatus(String kind, String stage, String detail) {
-            switch (stage) {
-                case "code_screen": setStatus("Code envoyé par mail"); break;
-                case "captcha": setStatus("Vérification anti-robot sur la page"); break;
-                case "error": setStatus(detail); break;
-                case "set": setStatus("Cookie posé, chargement…"); break;
-                default: break;
-            }
-        }
-
-        @Override
-        public void onSendFailed() {
-            // Le champ de saisie n'a pas répondu : on repasse par une nouvelle conversation.
-            if (waiting && lastQuestion != null) web.askInNewConversation(lastQuestion + SHORT_SUFFIX);
-        }
-
-        @Override
-        public void onReply(String text, boolean streaming) {
-            if (!waiting) return;
-            if (streaming) {
-                setStatus("");
-                answerText.setText(text);
-                answerText.setVisibility(View.VISIBLE);
-                handler.removeCallbacks(replyTimeout);
-                handler.postDelayed(replyTimeout, REPLY_TIMEOUT_MS);
-            } else {
-                showResult(lastQuestion, text, null);
-            }
-        }
-
-        @Override
-        public void onLast(String question, String answer) {
-            if (waiting) return;
-            String q = cleanQuestion(question);
-            if (!answer.isEmpty() || !q.isEmpty()) {
-                lastQuestion = q;
-                showExchange(q, answer);
-            }
-        }
-
-        @Override
-        public void onOffline() {
-            setStatus("Pas de réseau… nouvel essai dans 5 s");
-        }
-
-        @Override
-        public void openExternally(Uri uri) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            } catch (ActivityNotFoundException e) {
-                toast("Lien impossible à ouvrir sur la montre");
-            }
-        }
+        return keys.has();
     }
 
     // ------------------------------------------------------------------ mise à jour et Wi-Fi
@@ -523,7 +260,7 @@ public class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("Activer le Wi-Fi ?")
-                .setMessage("La mise à jour pèse une centaine de Mo. Activer le Wi-Fi d'abord ?")
+                .setMessage("La mise à jour pèse une cinquantaine de Mo. Activer le Wi-Fi d'abord ?")
                 .setPositiveButton("Oui", (d, w) -> openWifiThenUpdate())
                 .setNegativeButton("Continuer sans", (d, w) -> updater.check(true))
                 .show();
@@ -567,7 +304,6 @@ public class MainActivity extends Activity {
     private View makeWatchView() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
-        root.setClickable(true);   // la page claude.ai en dessous ne reçoit rien
 
         int w = getResources().getDisplayMetrics().widthPixels;
         int side = Math.round(w * 0.12f);           // marges pour l'écran rond
@@ -678,12 +414,6 @@ public class MainActivity extends Activity {
 
     private void setWaiting(boolean on) {
         waiting = on;
-        updateWebActivity();
-        // Réponse arrivée alors que l'appli est en arrière-plan : on libère claude.ai peu après.
-        if (!on && !foreground) {
-            handler.removeCallbacks(closeWebLater);
-            handler.postDelayed(closeWebLater, BACKGROUND_CLOSE_MS);
-        }
         if (on) {
             // L'écran reste allumé le temps que Claude réponde.
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -724,7 +454,6 @@ public class MainActivity extends Activity {
         if (waiting) {
             askId++;                 // on ignore la fin de la réponse en cours
             claude.cancel();
-            if (webMode()) web.stop();
             setWaiting(false);
             setStatus("Réponse interrompue");
             return;
@@ -844,8 +573,9 @@ public class MainActivity extends Activity {
     }
 
     private void ask(String question) {
-        if (webMode()) {
-            askWeb(question);
+        String fact = Memory.rememberRequest(question);
+        if (fact != null) {
+            remember(question, fact);
             return;
         }
         String key = keys.load();
@@ -860,6 +590,7 @@ public class MainActivity extends Activity {
         setStatus(modelName(model()) + " réfléchit…");
         setWaiting(true);
         final String model = model();
+        claude.setMemory(memory.context());
         worker.execute(() -> {
             try {
                 claude.ask(key, model, question, new ClaudeClient.Listener() {
@@ -900,7 +631,6 @@ public class MainActivity extends Activity {
 
     private void showResult(String question, String answer, String error) {
         setWaiting(false);
-        handler.removeCallbacks(replyTimeout);
         if (error != null) {
             setStatus(error);
             return;
@@ -918,7 +648,6 @@ public class MainActivity extends Activity {
         askId++;
         claude.cancel();
         claude.reset();
-        if (webMode()) web.newConversation();
         setWaiting(false);
         prefs.edit().remove(PREF_LAST_Q).remove(PREF_LAST_A).apply();
         showExchange(null, "Nouvelle conversation. Touche le micro.");
@@ -1029,24 +758,18 @@ public class MainActivity extends Activity {
         boolean auto = prefs.getBoolean(PREF_AUTO_LISTEN, true);
         boolean wifiAsk = prefs.getBoolean(PREF_WIFI_ASK, true);
         int size = prefs.getInt(PREF_TEXT_SIZE, 1);
-        boolean webMode = webMode();
         List<String> items = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         items.add("＋ Nouvelle conversation");
         actions.add(this::newConversation);
         items.add("⚡ Questions rapides");
         actions.add(this::showPrompts);
-        items.add("🔀 Mode : " + (webMode ? "claude.ai (ton compte)" : "API"));
-        actions.add(this::chooseBackend);
-        if (webMode) {
-            items.add("🌐 Voir claude.ai (connexion, historique)");
-            actions.add(() -> showFullView(true));
-        } else {
-            items.add("🧠 Modèle : " + modelName(model()));
-            actions.add(this::chooseModel);
-            items.add("🔑 Clé API : " + keys.hint());
-            actions.add(this::editApiKey);
-        }
+        items.add("🧠 Modèle : " + modelName(model()));
+        actions.add(this::chooseModel);
+        items.add("📒 Mémoire (" + memory.facts().size() + (memory.hasSource() ? " + importée" : "") + ")");
+        actions.add(this::showMemory);
+        items.add("🔑 Clé API : " + keys.hint());
+        actions.add(this::editApiKey);
         items.add("🔊 Lecture à voix haute : " + (tts ? "oui" : "non"));
         actions.add(() -> {
             prefs.edit().putBoolean(PREF_TTS, !tts).apply();
@@ -1078,24 +801,89 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** claude.ai (ton compte : mémoire, historique, connecteurs) ou API (clé, modèle au choix). */
-    private void chooseBackend() {
-        String[] names = {"claude.ai (ton compte)", "API (clé API)"};
+    // ------------------------------------------------------------------ mémoire
+
+    /** « Retiens que… » : noté sur la montre, sans appel à l'API. Pris en compte dès la prochaine conversation. */
+    private void remember(String question, String fact) {
+        speaker.stop();
+        memory.addFact(fact);
+        String answer = "C'est noté : " + fact + ".";
+        showExchange(question, answer);
+        setStatus("");
+        getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+        if (prefs.getBoolean(PREF_TTS, true)) speaker.speak("C'est noté.");
+    }
+
+    /** Vérifie la mémoire importée hors du fil principal ; au plus une fois par heure sauf force. */
+    private void syncMemory(boolean force) {
+        if (!memory.hasSource()) return;
+        worker.execute(() -> {
+            boolean changed = memory.sync(force);
+            String ctx = memory.context();
+            handler.post(() -> {
+                claude.setMemory(ctx);
+                if (force) toast(changed ? "Mémoire importée à jour" : "Mémoire : " + memory.importStatus());
+            });
+        });
+    }
+
+    private void showMemory() {
+        List<String> facts = memory.facts();
+        List<String> items = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        for (int i = 0; i < facts.size(); i++) {
+            final int index = i;
+            items.add("• " + facts.get(i));
+            actions.add(() -> new AlertDialog.Builder(this)
+                    .setMessage("Oublier : « " + facts.get(index) + " » ?")
+                    .setPositiveButton("Oublier", (d, w) -> {
+                        memory.removeFact(index);
+                        toast("Oublié");
+                    })
+                    .setNegativeButton("Garder", null)
+                    .show());
+        }
+        items.add("＋ Ajouter quelque chose à retenir");
+        actions.add(() -> promptText("À retenir", "", "Retenir", t -> {
+            if (!t.isEmpty()) {
+                memory.addFact(t);
+                toast("C'est noté");
+            }
+        }));
+        items.add("🔄 Mémoire importée : " + memory.importStatus());
+        actions.add(() -> {
+            if (memory.hasSource()) syncMemory(true);
+            else toast("À configurer depuis l'ordinateur (install.ps1)");
+        });
+        items.add("👁 Voir la mémoire importée");
+        actions.add(() -> {
+            String imp = memory.imported();
+            new AlertDialog.Builder(this)
+                    .setMessage(imp.isEmpty() ? "Aucune mémoire importée." : imp)
+                    .setPositiveButton("OK", null)
+                    .show();
+        });
+        if (!facts.isEmpty()) {
+            items.add("🗑 Tout oublier (mémoire de la montre)");
+            actions.add(() -> new AlertDialog.Builder(this)
+                    .setMessage("Effacer tout ce que tu as demandé de retenir ?")
+                    .setPositiveButton("Effacer", (d, w) -> {
+                        memory.clearFacts();
+                        toast("Mémoire de la montre effacée");
+                    })
+                    .setNegativeButton("Annuler", null)
+                    .show());
+        }
+        if (memory.hasSource()) {
+            items.add("✖ Ne plus importer de mémoire");
+            actions.add(() -> {
+                memory.forget();
+                toast("Mémoire importée retirée de la montre");
+            });
+        }
         new AlertDialog.Builder(this)
-                .setSingleChoiceItems(names, webMode() ? 0 : 1, (d, which) -> {
-                    d.dismiss();
-                    boolean toWeb = which == 0;
-                    if (toWeb == webMode()) return;
-                    newConversation();
-                    prefs.edit().putString(PREF_BACKEND, toWeb ? "web" : "api").apply();
-                    if (toWeb) {
-                        startWeb();
-                    } else {
-                        stopWeb();
-                        if (!keys.has()) setStatus("Ajoute ta clé API : menu ⋯ > Clé API");
-                    }
-                    toast(toWeb ? "Mode claude.ai" : "Mode API");
-                })
+                .setTitle("Mémoire (nouvelles conversations)")
+                .setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
                 .show();
     }
 

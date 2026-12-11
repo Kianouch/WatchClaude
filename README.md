@@ -6,12 +6,11 @@ WatchClaude est une appli Wear OS qui met Claude au poignet, sur la **Samsung Ga
 
 ## Comment ça marche
 
-Deux modes, au choix dans le menu ⋯ > Mode :
+WatchClaude parle directement à l'**API Anthropic** avec ta clé (facturée à l'usage), sans moteur web : appli légère et rapide. Modèle au choix : **Haiku 5.5** (par défaut), Sonnet 5.5, Opus 5.5. Recherche web intégrée pour la météo, l'actualité, etc.
 
-- **claude.ai (par défaut)** : ton compte claude.ai, donc ta mémoire, ton historique, tes projets et tes connecteurs. L'appli embarque le moteur Firefox (GeckoView), y ouvre claude.ai (page cachée sous l'interface ronde), et un petit module interne limité à claude.ai tape la question et renvoie la réponse. Première fois : menu > Voir claude.ai, « Continuer avec l'e-mail », puis le code reçu.
-- **API** : l'API Anthropic avec ta clé (facturée à l'usage), sans moteur web : plus rapide et plus léger, mais sans la mémoire ni les connecteurs de ton compte. Modèle au choix : Haiku 5.5 (par défaut), Sonnet 5.5, Opus 5.5. Recherche web intégrée.
+Réponses courtes en français, écoute dans l'appli (texte en direct), réponse lue à voix haute, vibration à la fin.
 
-Dans les deux cas : réponses courtes en français, écoute dans l'appli (texte en direct), réponse lue à voix haute, vibration à la fin.
+(De la 0.9 à la 0.14, un mode « claude.ai » ouvrait ton compte dans un moteur web embarqué : trop lourd pour la montre, il a été retiré en 0.15.)
 
 ## Utilisation
 
@@ -19,19 +18,36 @@ Dans les deux cas : réponses courtes en français, écoute dans l'appli (texte 
 |---|---|
 | 🎙️ Micro (orange, au centre) | WatchClaude t'écoute (texte en direct, envoi quand tu te tais ; toucher = envoyer tout de suite) ; pendant une réponse : stop ; pendant la lecture : se taire |
 | ⌨️ Clavier (à gauche) | Écrire la question |
-| ⋯ Menu (à droite) | Nouvelle conversation, questions rapides, modèle, lecture à voix haute, écoute dès l'ouverture, taille du texte, clé API, mises à jour, assistant par défaut |
+| ⋯ Menu (à droite) | Nouvelle conversation, questions rapides, modèle, mémoire, clé API, lecture à voix haute, écoute dès l'ouverture, taille du texte, assistant par défaut, mises à jour |
 
 La réponse s'affiche pendant que Claude l'écrit, puis la montre vibre et la lit à voix haute (désactivable). Fais défiler au doigt.
 
-## Clé API (mode API seulement)
+## Clé API
 
 1. Crée une clé sur la [Console Anthropic](https://console.anthropic.com/settings/keys).
 2. Le plus simple, depuis l'ordinateur relié en débogage sans fil (voir plus bas) :
    ```
    adb shell am start -n net.kianouch.watchclaude/.MainActivity --es api_key sk-ant-...
    ```
-   Sinon : menu ⋯ > Clé API, au clavier de la montre.
+   (le script `install.ps1` le fait pour toi, saisie masquée). Sinon : menu ⋯ > Clé API, au clavier de la montre.
 3. La clé est chiffrée sur la montre (coffre Android) et n'est jamais dans le dépôt. Le menu n'en affiche que le début et la fin.
+
+## Mémoire
+
+Ajoutée au début de chaque nouvelle conversation (menu ⋯ > Mémoire pour tout voir).
+
+- **Mémoire de la montre** : dis « Retiens que… », « Mémorise… », « Souviens-toi que… » ou « N'oublie pas que… ». C'est noté tout de suite sur la montre, sans appel à l'API. Chaque élément est visible et effaçable dans le menu (ou tout effacer).
+- **Mémoire importée** (facultative) : un fichier texte privé (profil, préférences, mémoire) que la montre lit à une adresse configurée depuis l'ordinateur. Elle vérifie à l'ouverture de l'appli, **au plus une fois par heure**, et ne télécharge que si le fichier a changé (`ETag` / `If-None-Match`) : pas de tâche de fond, rien sur la batterie.
+
+  ⚠️ Ce dépôt est **public** : n'y mets jamais de données personnelles. Mets le fichier dans un dépôt **privé**, par exemple `Kianouch/WatchClaude-memory`, fichier `memoire.md` à la racine, lu via l'API GitHub avec un jeton *fine-grained* en lecture seule limité à ce dépôt (Contents : Read-only). Adresse :
+  `https://api.github.com/repos/Kianouch/WatchClaude-memory/contents/memoire.md`
+
+  Format : texte ou Markdown libre en français, 40 000 caractères au plus (le reste est ignoré), par exemple des sections « Profil », « Préférences », « À retenir ». Pas d'instructions techniques : c'est ce que Claude saura de toi.
+
+  Configuration : `install.ps1` (étape 5, jeton en saisie masquée), ou à la main :
+  ```
+  adb shell am start -n net.kianouch.watchclaude/.MainActivity --es memory_url "https://api.github.com/repos/…/contents/memoire.md" --es memory_token "github_pat_…"
+  ```
 
 ## Ouvrir WatchClaude comme un assistant
 
@@ -54,32 +70,23 @@ Le script ([install.ps1](install.ps1)) :
 1. appaire la montre si besoin (`adb pair`) et s'y connecte (`adb connect`) ; il retient la dernière adresse, il suffit de redonner le port quand il change ;
 2. détecte le processeur de la montre et télécharge le bon APK de la dernière version ;
 3. l'installe (installation neuve ou mise à jour) et accorde micro et notifications ;
-4. te connecte à claude.ai, au choix :
-   - **cookie de ton navigateur** (le plus simple si tu es déjà connecté sur le PC) : dans Firefox, sur claude.ai, F12 > Stockage > Cookies > https://claude.ai > `sessionKey`, copie la valeur et colle-la dans le script (elle n'est ni affichée ni enregistrée) ;
-   - **e-mail + code** : ton e-mail est placé dans la page sur la montre, puis tu colles le code (ou le lien) reçu par mail ;
-5. affiche ce qui se passe sur la montre (mail envoyé, erreur de la page, vérification anti-robot, connecté).
+4. envoie ta clé API à la montre (saisie masquée, rien n'est enregistré sur le PC) ;
+5. si tu veux, configure la mémoire importée (adresse + jeton en lecture seule, saisie masquée).
 
 Aucune saisie sur la montre. adb absent ? Le script propose de télécharger les outils Android officiels.
 
-Pour se reconnecter plus tard sans réinstaller, mêmes commandes à la main :
-```
-adb shell am start -n net.kianouch.watchclaude/.MainActivity --es login_email "toi@exemple.fr"
-adb shell am start -n net.kianouch.watchclaude/.MainActivity --es login_code "123456"
-adb shell am start -n net.kianouch.watchclaude/.MainActivity --es login_cookie "sk-ant-sid01-..."
-```
-
 ### À la main
 
-1. Télécharge l'APK depuis les [releases](https://github.com/Kianouch/WatchClaude/releases) : `WatchClaude-X.Y-armeabi-v7a.apk` (32 bits) pour la Galaxy Watch Ultra 2, `WatchClaude-X.Y-arm64-v8a.apk` pour une montre en 64 bits (`adb shell getprop ro.product.cpu.abilist` : le premier de la liste l'emporte).
+1. Télécharge `WatchClaude-X.Y.apk` depuis les [releases](https://github.com/Kianouch/WatchClaude/releases) (une seule APK pour toutes les montres).
 2. Sur la montre : **Paramètres > À propos de la montre > Informations sur le logiciel**, touche 5 fois **Version du logiciel**.
 3. **Options de développement** : active **Débogage ADB** puis **Débogage sans fil** (même Wi-Fi que l'ordinateur), puis **Associer un nouvel appareil**.
 4. Sur l'ordinateur :
    ```
    adb pair IP:PORT_ASSOCIATION
    adb connect IP:PORT_DEBOGAGE
-   adb install WatchClaude-X.Y-armeabi-v7a.apk
+   adb install WatchClaude-X.Y.apk
    ```
-5. Ouvre WatchClaude et connecte-toi à claude.ai (ou, en mode API, envoie la clé API : voir plus haut).
+5. Envoie la clé API (voir plus haut) et ouvre WatchClaude.
 
 Ensuite, les mises à jour se font depuis l'appli (menu > Mises à jour, ou automatiquement).
 
@@ -97,6 +104,12 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 - Numéro de version : `appVersion` dans `app/build.gradle` ; historique dans `CHANGELOG.md`.
 
 ## Historique des versions
+
+### 0.15
+- **Retour au 100 % API** (ton choix) : le mode claude.ai et son moteur web sont supprimés, ainsi que tout ce qui servait à la connexion web (cookie, e-mail, code). Appli bien plus légère, **une seule APK** pour toutes les montres. On garde Haiku 5.5 par défaut, l'écoute dans l'appli, la lecture à voix haute, l'assistant par défaut, le Wi-Fi proposé avant une mise à jour.
+- **Mémoire de la montre** : « Retiens que… », « Mémorise… », « Souviens-toi que… », « N'oublie pas que… » notent l'information sur la montre (sans appel à l'API). Elle est donnée à Claude au début de chaque conversation. Menu ⋯ > Mémoire : tout voir, oublier un élément, ajouter, tout effacer.
+- **Mémoire importée** (facultative) : un fichier privé (profil, préférences, mémoire) lu à une adresse configurée depuis l'ordinateur, par exemple un dépôt GitHub privé avec un jeton en lecture seule. Vérifiée à l'ouverture de l'appli, au plus une fois par heure, téléchargée seulement si elle a changé : pas de tâche de fond, rien sur la batterie.
+- **Script `install.ps1`** simplifié : connexion ADB, installation, clé API en saisie masquée, puis mémoire importée si tu veux (jeton en saisie masquée).
 
 ### 0.14
 - Script `install.ps1` : plus de blocage possible après le collage du cookie. Chaque commande adb a un délai maximal, une ligne de progression s'affiche pendant l'attente de la montre, et un message clair apparaît si la montre ne répond pas.

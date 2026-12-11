@@ -19,12 +19,17 @@ import javax.crypto.spec.GCMParameterSpec;
  */
 final class ApiKeyStore {
     private static final String ALIAS = "watchclaude_api_key";
-    private static final String PREF = "api_key_enc";
-
     private final SharedPreferences prefs;
+    private final String PREF;
 
     ApiKeyStore(SharedPreferences prefs) {
+        this(prefs, "api_key_enc");
+    }
+
+    /** Même coffre pour d'autres secrets (ex. jeton de la mémoire importée), sous un autre nom. */
+    ApiKeyStore(SharedPreferences prefs, String prefName) {
         this.prefs = prefs;
+        this.PREF = prefName;
     }
 
     boolean has() {
