@@ -46,7 +46,7 @@ Ajoutée au début de chaque nouvelle conversation (menu ⋯ > Mémoire pour tou
 
   Vérifier : menu ⋯ > Mémoire > **Diagnostic** (adresse, dernière tentative, code HTTP, taille reçue) et **Recharger**. 404 = adresse fausse ou jeton sans accès au dépôt ; 401 = jeton refusé.
 
-  Configuration : `install.ps1` (étape 5, jeton en saisie masquée, vérifié depuis le PC), ou à la main :
+  Configuration : `install.ps1` (étape 4, jeton en saisie masquée, vérifié depuis le PC), ou à la main :
   ```
   adb shell am start -n net.kianouch.watchclaude/.MainActivity --es memory_url "https://api.github.com/repos/…/contents/memoire.md" --es memory_token "github_pat_…"
   ```
@@ -58,7 +58,7 @@ Claude peut piloter ta maison depuis la montre (« allume le salon », « quelle
 1. Dans Home Assistant : **Paramètres > Système > IA**, carte **Model Context Protocol** > **Activer**.
 2. Home Assistant doit être **joignable depuis Internet en HTTPS** (c'est le serveur d'Anthropic qui s'y connecte, pas la montre) : le plus simple est Home Assistant Cloud (Nabu Casa, `https://xxxx.ui.nabu.casa`), sinon ton propre domaine.
 3. Crée un **jeton d'accès longue durée** : ton profil > Sécurité > Jetons d'accès longue durée.
-4. Lance `install.ps1`, étape 6 : adresse externe + jeton (saisie masquée). Le script vérifie que Home Assistant accepte le jeton, puis l'envoie chiffré à la montre.
+4. Lance `install.ps1`, étape 5 : adresse externe + jeton (saisie masquée). Le script vérifie que Home Assistant accepte le jeton, puis l'envoie chiffré à la montre.
 
 Par défaut l'appli utilise l'adresse **Device control** (`/api/mcp/assist`) : Claude ne voit que les appareils exposés à Assist (Paramètres > Assistants vocaux > Exposer) et ne peut pas modifier la configuration de Home Assistant. Menu ⋯ > Home Assistant : activer / couper.
 
@@ -84,7 +84,7 @@ Sur la montre, active d'abord le **Débogage sans fil** (étapes 2 et 3 ci-desso
 irm https://raw.githubusercontent.com/Kianouch/WatchClaude/main/install.ps1 | iex
 ```
 
-Le script ([install.ps1](install.ps1)) :
+Le script ([install.ps1](install.ps1)) liste d'abord ses étapes : Entrée pour tout faire, ou tape seulement les numéros voulus (ex. `4` pour la mémoire, `3 5` pour la clé API et Home Assistant). L'IP et le port de la montre sont retenus et proposés par défaut.
 1. appaire la montre si besoin (`adb pair`) et s'y connecte (`adb connect`) ; il retient la dernière adresse, il suffit de redonner le port quand il change ;
 2. détecte le processeur de la montre et télécharge le bon APK de la dernière version ;
 3. l'installe (installation neuve ou mise à jour) et accorde micro et notifications ;
