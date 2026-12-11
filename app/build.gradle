@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 
 // Numéro de version : à changer ici seulement (0.1, 0.2, 0.3…).
 // Le code interne Android en est déduit : 0.3 -> 3, 1.2 -> 102.
-def appVersion = '0.1'
+def appVersion = '0.2'
 def (vMajor, vMinor) = appVersion.tokenize('.').collect { it as int }
 
 android {
@@ -16,8 +16,9 @@ android {
         targetSdk 35
         versionCode vMajor * 100 + vMinor
         versionName appVersion
-        // Wear OS exige le 64 bits ; la Galaxy Watch Ultra 2 est en arm64.
-        ndk { abiFilters 'arm64-v8a' }
+        // Les Galaxy Watch font tourner leurs applis en 32 bits (armeabi-v7a) malgré leur puce 64 bits :
+        // l'APK contient les deux, Android choisit celle qui convient.
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
     }
 
     // La clé de signature n'est PAS dans le dépôt : la compilation GitHub la reçoit

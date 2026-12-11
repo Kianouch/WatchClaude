@@ -1,5 +1,8 @@
 # Versions
 
+## 0.2
+- **S'installe enfin sur la Galaxy Watch Ultra 2** : l'APK contient aussi la version 32 bits (armeabi-v7a) du moteur, celle qu'utilise la montre. La 0.1 était refusée avec « INSTALL_FAILED_NO_MATCHING_ABIS ».
+
 ## 0.1
 - Première version, sur le modèle d'OttoClaude : claude.ai dans le moteur Firefox (GeckoView) embarqué, avec ton compte.
 - **Interface ronde** pour la Galaxy Watch Ultra 2 : gros bouton micro, clavier, menu ; la réponse s'affiche en gros et défile au doigt (ou à la couronne).

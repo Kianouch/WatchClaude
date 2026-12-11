@@ -56,6 +56,6 @@ Sans eux, la compilation s'arrête avec « Secret KEYSTORE_BASE64 manquant ». W
 
 ## Limites connues
 
-- Le moteur web embarqué alourdit l'appli (une centaine de Mo) et consomme plus de batterie qu'une appli de montre classique : l'écran ne reste allumé que pendant l'attente d'une réponse.
+- Le moteur web embarqué alourdit l'appli (près de 200 Mo, car l'APK contient les versions 32 et 64 bits) et consomme plus de batterie qu'une appli de montre classique : l'écran ne reste allumé que pendant l'attente d'une réponse.
 - L'appli lit la page de claude.ai : si Anthropic change sa page, l'envoi ou la lecture de la réponse peut casser. En secours, la question passe par une nouvelle conversation (`claude.ai/new?q=…`), et **Menu > Voir claude.ai** montre toujours la vraie page.
 - Le **mode vocal** de claude.ai sur la montre est un essai : il dépend du micro et du haut-parleur de la montre dans le moteur web.
