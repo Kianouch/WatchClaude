@@ -1,5 +1,9 @@
 # Versions
 
+## 0.16
+- **Home Assistant depuis la montre** : Claude pilote ta maison via le serveur MCP officiel de Home Assistant, appelé par l'API Anthropic (connecteur MCP). Adresse externe et jeton longue durée envoyés depuis le PC (`install.ps1`, étape 6, saisie masquée, vérifiés avant envoi), jeton chiffré sur la montre. Menu ⋯ > Home Assistant : activer / couper. Par défaut, seulement les appareils exposés à Assist.
+- **Mémoire importée : diagnostic** dans menu ⋯ > Mémoire (adresse, dernière tentative, code HTTP, taille reçue, cause probable) et bouton **Recharger**. Le script vérifie aussi depuis le PC que le fichier est lisible avec le jeton avant de l'envoyer.
+
 ## 0.15
 - **Retour au 100 % API** (ton choix) : le mode claude.ai et son moteur web sont supprimés, ainsi que tout ce qui servait à la connexion web (cookie, e-mail, code). Appli bien plus légère, **une seule APK** pour toutes les montres. On garde Haiku 5.5 par défaut, l'écoute dans l'appli, la lecture à voix haute, l'assistant par défaut, le Wi-Fi proposé avant une mise à jour.
 - **Mémoire de la montre** : « Retiens que… », « Mémorise… », « Souviens-toi que… », « N'oublie pas que… » notent l'information sur la montre (sans appel à l'API). Elle est donnée à Claude au début de chaque conversation. Menu ⋯ > Mémoire : tout voir, oublier un élément, ajouter, tout effacer.

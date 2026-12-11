@@ -44,10 +44,28 @@ Ajoutée au début de chaque nouvelle conversation (menu ⋯ > Mémoire pour tou
 
   Format : texte ou Markdown libre en français, 40 000 caractères au plus (le reste est ignoré), par exemple des sections « Profil », « Préférences », « À retenir ». Pas d'instructions techniques : c'est ce que Claude saura de toi.
 
-  Configuration : `install.ps1` (étape 5, jeton en saisie masquée), ou à la main :
+  Vérifier : menu ⋯ > Mémoire > **Diagnostic** (adresse, dernière tentative, code HTTP, taille reçue) et **Recharger**. 404 = adresse fausse ou jeton sans accès au dépôt ; 401 = jeton refusé.
+
+  Configuration : `install.ps1` (étape 5, jeton en saisie masquée, vérifié depuis le PC), ou à la main :
   ```
   adb shell am start -n net.kianouch.watchclaude/.MainActivity --es memory_url "https://api.github.com/repos/…/contents/memoire.md" --es memory_token "github_pat_…"
   ```
+
+## Home Assistant
+
+Claude peut piloter ta maison depuis la montre (« allume le salon », « quelle température dans la chambre ? »). C'est l'API Anthropic qui appelle le **serveur MCP officiel de Home Assistant** (connecteur MCP de l'API, beta `mcp-client-2025-11-20`).
+
+1. Dans Home Assistant : **Paramètres > Système > IA**, carte **Model Context Protocol** > **Activer**.
+2. Home Assistant doit être **joignable depuis Internet en HTTPS** (c'est le serveur d'Anthropic qui s'y connecte, pas la montre) : le plus simple est Home Assistant Cloud (Nabu Casa, `https://xxxx.ui.nabu.casa`), sinon ton propre domaine.
+3. Crée un **jeton d'accès longue durée** : ton profil > Sécurité > Jetons d'accès longue durée.
+4. Lance `install.ps1`, étape 6 : adresse externe + jeton (saisie masquée). Le script vérifie que Home Assistant accepte le jeton, puis l'envoie chiffré à la montre.
+
+Par défaut l'appli utilise l'adresse **Device control** (`/api/mcp/assist`) : Claude ne voit que les appareils exposés à Assist (Paramètres > Assistants vocaux > Exposer) et ne peut pas modifier la configuration de Home Assistant. Menu ⋯ > Home Assistant : activer / couper.
+
+À la main :
+```
+adb shell am start -n net.kianouch.watchclaude/.MainActivity --es ha_url "https://xxxx.ui.nabu.casa/api/mcp/assist" --es ha_token "eyJ…"
+```
 
 ## Ouvrir WatchClaude comme un assistant
 
@@ -71,7 +89,8 @@ Le script ([install.ps1](install.ps1)) :
 2. détecte le processeur de la montre et télécharge le bon APK de la dernière version ;
 3. l'installe (installation neuve ou mise à jour) et accorde micro et notifications ;
 4. envoie ta clé API à la montre (saisie masquée, rien n'est enregistré sur le PC) ;
-5. si tu veux, configure la mémoire importée (adresse + jeton en lecture seule, saisie masquée).
+5. si tu veux, configure la mémoire importée (adresse + jeton en lecture seule, saisie masquée, vérifiée depuis le PC) ;
+6. si tu veux, configure Home Assistant (adresse externe + jeton longue durée, saisie masquée, vérifié depuis le PC).
 
 Aucune saisie sur la montre. adb absent ? Le script propose de télécharger les outils Android officiels.
 
@@ -104,6 +123,10 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 - Numéro de version : `appVersion` dans `app/build.gradle` ; historique dans `CHANGELOG.md`.
 
 ## Historique des versions
+
+### 0.16
+- **Home Assistant depuis la montre** : Claude pilote ta maison via le serveur MCP officiel de Home Assistant, appelé par l'API Anthropic (connecteur MCP). Adresse externe et jeton longue durée envoyés depuis le PC (`install.ps1`, étape 6, saisie masquée, vérifiés avant envoi), jeton chiffré sur la montre. Menu ⋯ > Home Assistant : activer / couper. Par défaut, seulement les appareils exposés à Assist.
+- **Mémoire importée : diagnostic** dans menu ⋯ > Mémoire (adresse, dernière tentative, code HTTP, taille reçue, cause probable) et bouton **Recharger**. Le script vérifie aussi depuis le PC que le fichier est lisible avec le jeton avant de l'envoyer.
 
 ### 0.15
 - **Retour au 100 % API** (ton choix) : le mode claude.ai et son moteur web sont supprimés, ainsi que tout ce qui servait à la connexion web (cookie, e-mail, code). Appli bien plus légère, **une seule APK** pour toutes les montres. On garde Haiku 5.5 par défaut, l'écoute dans l'appli, la lecture à voix haute, l'assistant par défaut, le Wi-Fi proposé avant une mise à jour.

@@ -42,6 +42,8 @@ final class Memory {
     private static final String PREF_CHECKED = "memory_checked_at";
     private static final String PREF_CHANGED = "memory_changed_at";
     private static final String PREF_ERROR = "memory_error";
+    private static final String PREF_LAST_CODE = "memory_last_code";   // dernier code HTTP (0 = pas de réponse)
+    private static final String PREF_LAST_SIZE = "memory_last_size";
     private static final long CHECK_EVERY_MS = 60L * 60 * 1000;
     private static final int MAX_IMPORTED = 40_000;   // caractères gardés du fichier importé
     private static final int MAX_FACTS = 100;
@@ -157,14 +159,17 @@ final class Memory {
             String etag = prefs.getString(PREF_ETAG, null);
             if (etag != null && importedFile.exists()) c.setRequestProperty("If-None-Match", etag);
             int code = c.getResponseCode();
-            SharedPreferences.Editor e = prefs.edit().putLong(PREF_CHECKED, now).remove(PREF_ERROR);
+            SharedPreferences.Editor e = prefs.edit().putLong(PREF_CHECKED, now).remove(PREF_ERROR)
+                    .putInt(PREF_LAST_CODE, code);
             if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
                 e.apply();
                 return false;
             }
             if (code != HttpURLConnection.HTTP_OK) {
-                e.putString(PREF_ERROR, code == 401 || code == 403 ? "accès refusé (jeton ?)"
-                        : code == 404 ? "fichier introuvable (adresse ou jeton ?)" : "erreur " + code).apply();
+                e.putString(PREF_ERROR, code == 401 ? "jeton refusé (expiré ou mal copié ?)"
+                        : code == 403 ? "accès refusé (le jeton n'a pas Contents : Read-only sur ce dépôt ?)"
+                        : code == 404 ? "introuvable : mauvaise adresse, ou jeton sans accès à ce dépôt privé"
+                        : "erreur " + code).apply();
                 return false;
             }
             byte[] body = readAll(c.getInputStream(), MAX_IMPORTED * 4);
@@ -174,10 +179,11 @@ final class Memory {
             String newTag = c.getHeaderField("ETag");
             if (newTag != null) e.putString(PREF_ETAG, newTag);
             else e.remove(PREF_ETAG);
-            e.putLong(PREF_CHANGED, now).apply();
+            e.putLong(PREF_CHANGED, now).putInt(PREF_LAST_SIZE, body.length).apply();
             return true;
         } catch (Exception ex) {
-            prefs.edit().putLong(PREF_CHECKED, now).putString(PREF_ERROR, "pas de réseau ou adresse invalide").apply();
+            prefs.edit().putLong(PREF_CHECKED, now).putInt(PREF_LAST_CODE, 0)
+                    .putString(PREF_ERROR, "pas de réponse (" + ex.getClass().getSimpleName() + ")").apply();
             return false;
         } finally {
             if (c != null) c.disconnect();
@@ -213,6 +219,28 @@ final class Memory {
                 : "reçue le " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.FRANCE)
                 .format(new Date(changed));
         return err == null ? when : when + " — " + err;
+    }
+
+    /** Diagnostic complet, pour le menu (sans jamais afficher le jeton). */
+    String diagnostic() {
+        DateFormat f = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM, Locale.FRANCE);
+        long checked = prefs.getLong(PREF_CHECKED, 0);
+        long changed = prefs.getLong(PREF_CHANGED, 0);
+        int code = prefs.getInt(PREF_LAST_CODE, -1);
+        String url = prefs.getString(PREF_URL, "");
+        String t = token.load();
+        StringBuilder b = new StringBuilder();
+        b.append("Adresse : ").append(url.isEmpty() ? "aucune" : url).append("\n");
+        b.append("Jeton : ").append(t == null ? "aucun" : "oui (" + t.length() + " caractères, " + t.substring(0, Math.min(11, t.length())) + "…)").append("\n");
+        b.append("Dernière tentative : ").append(checked == 0 ? "jamais" : f.format(new Date(checked))).append("\n");
+        b.append("Réponse : ").append(code < 0 ? "—" : code == 0 ? "aucune" : code == 200 ? "200 (reçue)"
+                : code == 304 ? "304 (inchangée)" : String.valueOf(code)).append("\n");
+        String err = prefs.getString(PREF_ERROR, null);
+        if (err != null) b.append("Problème : ").append(err).append("\n");
+        b.append("Dernier téléchargement : ").append(changed == 0 ? "jamais" : f.format(new Date(changed))
+                + " (" + prefs.getInt(PREF_LAST_SIZE, 0) + " octets)").append("\n");
+        b.append("En mémoire : ").append(imported().length()).append(" caractères");
+        return b.toString();
     }
 
     // ------------------------------------------------------------------ pour Claude

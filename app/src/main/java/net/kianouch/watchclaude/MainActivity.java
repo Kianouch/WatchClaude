@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
     private long askId;
 
     private Memory memory;
+    private HomeAssistant home;
 
     // ------------------------------------------------------------------ cycle de vie
 
@@ -117,6 +118,8 @@ public class MainActivity extends Activity {
         keys = new ApiKeyStore(prefs);
         memory = new Memory(this, prefs);
         claude.setMemory(memory.context());
+        home = new HomeAssistant(prefs);
+        applyHomeAssistant();
         setContentView(makeWatchView());
         speaker = new Speaker(this);
         voice = new VoiceInput(this, new VoiceCallbacks());
@@ -143,7 +146,8 @@ public class MainActivity extends Activity {
             // (Sauf ouverture depuis l'ordinateur : clé API ou mémoire.)
             Intent in = getIntent();
             boolean fromComputer = in != null && (in.hasExtra(EXTRA_API_KEY)
-                    || in.hasExtra(Memory.EXTRA_URL) || in.hasExtra(Memory.EXTRA_TOKEN));
+                    || in.hasExtra(Memory.EXTRA_URL) || in.hasExtra(Memory.EXTRA_TOKEN)
+                    || in.hasExtra(HomeAssistant.EXTRA_URL) || in.hasExtra(HomeAssistant.EXTRA_TOKEN));
             if (fromComputer || !maybeOfferDefaultAssistant()) handleIntent(in);
         }
     }
@@ -184,6 +188,20 @@ public class MainActivity extends Activity {
                 syncMemory(true);
             } catch (Exception e) {
                 toast("Mémoire : " + e.getMessage());
+            }
+            fromComputer = true;
+        }
+        if (intent.hasExtra(HomeAssistant.EXTRA_URL) || intent.hasExtra(HomeAssistant.EXTRA_TOKEN)) {
+            String url = intent.getStringExtra(HomeAssistant.EXTRA_URL);
+            String tok = intent.getStringExtra(HomeAssistant.EXTRA_TOKEN);
+            intent.removeExtra(HomeAssistant.EXTRA_URL);
+            intent.removeExtra(HomeAssistant.EXTRA_TOKEN);
+            try {
+                home.configure(url, tok);
+                applyHomeAssistant();
+                toast(home.enabled() ? "Home Assistant connecté" : "Home Assistant retiré");
+            } catch (Exception e) {
+                toast("Home Assistant : " + e.getMessage());
             }
             fromComputer = true;
         }
@@ -768,6 +786,8 @@ public class MainActivity extends Activity {
         actions.add(this::chooseModel);
         items.add("📒 Mémoire (" + memory.facts().size() + (memory.hasSource() ? " + importée" : "") + ")");
         actions.add(this::showMemory);
+        items.add("🏠 Home Assistant : " + (!home.configured() ? "non configuré" : home.enabled() ? "activé" : "désactivé"));
+        actions.add(this::toggleHomeAssistant);
         items.add("🔑 Clé API : " + keys.hint());
         actions.add(this::editApiKey);
         items.add("🔊 Lecture à voix haute : " + (tts ? "oui" : "non"));
@@ -814,6 +834,25 @@ public class MainActivity extends Activity {
         if (prefs.getBoolean(PREF_TTS, true)) speaker.speak("C'est noté.");
     }
 
+    private void applyHomeAssistant() {
+        String[] c = home.connection();
+        if (c == null) claude.setHomeAssistant(null, null);
+        else claude.setHomeAssistant(c[0], c[1]);
+    }
+
+    private void toggleHomeAssistant() {
+        if (!home.configured()) {
+            new AlertDialog.Builder(this)
+                    .setMessage("Home Assistant se configure depuis l'ordinateur : relance install.ps1 (étape Home Assistant).")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        home.setEnabled(!home.enabled());
+        applyHomeAssistant();
+        toast(home.enabled() ? "Home Assistant activé" : "Home Assistant désactivé");
+    }
+
     /** Vérifie la mémoire importée hors du fil principal ; au plus une fois par heure sauf force. */
     private void syncMemory(boolean force) {
         if (!memory.hasSource()) return;
@@ -822,7 +861,8 @@ public class MainActivity extends Activity {
             String ctx = memory.context();
             handler.post(() -> {
                 claude.setMemory(ctx);
-                if (force) toast(changed ? "Mémoire importée à jour" : "Mémoire : " + memory.importStatus());
+                if (force) toast(changed ? "Mémoire importée : " + memory.imported().length() + " caractères"
+                        : "Mémoire : " + memory.importStatus());
             });
         });
     }
@@ -850,11 +890,20 @@ public class MainActivity extends Activity {
                 toast("C'est noté");
             }
         }));
-        items.add("🔄 Mémoire importée : " + memory.importStatus());
+        items.add("🔄 Recharger la mémoire importée (" + memory.importStatus() + ")");
         actions.add(() -> {
             if (memory.hasSource()) syncMemory(true);
             else toast("À configurer depuis l'ordinateur (install.ps1)");
         });
+        items.add("🩺 Diagnostic de la mémoire importée");
+        actions.add(() -> new AlertDialog.Builder(this)
+                .setMessage(memory.diagnostic())
+                .setPositiveButton("Recharger", (d, w) -> {
+                    if (memory.hasSource()) syncMemory(true);
+                    else toast("À configurer depuis l'ordinateur (install.ps1)");
+                })
+                .setNegativeButton("Fermer", null)
+                .show());
         items.add("👁 Voir la mémoire importée");
         actions.add(() -> {
             String imp = memory.imported();

@@ -231,9 +231,53 @@ if (YesNo 'Configurer la mémoire importée ?' $false) {
     Say 'Jeton GitHub « fine-grained » en lecture seule sur ce dépôt (github.com > Settings > Developer settings >'
     Say 'Fine-grained tokens > accès au seul dépôt de mémoire, permission Contents : Read-only).'
     $tok = Read-Secret 'Colle le jeton (rien = pas de jeton, adresse publique)'
+    # Vérification depuis le PC : même requête que la montre.
+    try {
+        $h = @{ 'User-Agent' = 'WatchClaude-install'; Accept = 'application/vnd.github.raw' }
+        if ($tok) { $h.Authorization = "Bearer $tok" }
+        $r = Invoke-WebRequest $url -Headers $h -UseBasicParsing -TimeoutSec 20
+        Say "Fichier de mémoire lu depuis ce PC ($($r.RawContentLength) octets) : la montre pourra le lire aussi." Green
+    } catch {
+        $code = 0
+        try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+        $why = switch ($code) { 401 { 'jeton refusé' } 403 { 'jeton sans droit Contents : Read-only sur ce dépôt' } 404 { 'introuvable : adresse fausse ou jeton sans accès à ce dépôt' } default { "erreur $code" } }
+        Say "Le fichier n'est pas lisible ($why). Corrige puis relance cette étape." Yellow
+    }
     Send-ToApp @{ memory_url = $url; memory_token = $tok }
     $tok = $null
     Say 'Mémoire configurée : la montre la télécharge maintenant (menu ⋯ > Mémoire pour voir son état).' Green
+}
+
+Step '6. Home Assistant (facultatif)'
+Say "Claude peut piloter ta maison depuis la montre via le serveur MCP de Home Assistant."
+Say "Prérequis dans Home Assistant : Paramètres > Système > IA, carte « Model Context Protocol » > Activer,"
+Say "et une adresse joignable depuis Internet (Home Assistant Cloud / Nabu Casa, ou ton domaine en HTTPS)."
+if (YesNo 'Configurer Home Assistant ?' $false) {
+    while ($true) {
+        $haBase = Ask 'Adresse externe de Home Assistant (ex. https://xxxx.ui.nabu.casa)'
+        if (-not $haBase) { break }
+        $haBase = $haBase.TrimEnd('/')
+        if ($haBase -notmatch '^https://') { Say "Il faut une adresse https:// joignable depuis Internet (pas homeassistant.local)." Yellow; continue }
+        $root = ($haBase -replace '/api/mcp.*$', '')
+        $mcpUrl = if ($haBase -match '/api/mcp') { $haBase } else { "$root/api/mcp/assist" }
+        Say "Profil Home Assistant > Sécurité > Jetons d'accès longue durée > Créer un jeton, puis copie-le."
+        $haTok = Read-Secret 'Colle le jeton longue durée'
+        if (-not $haTok) { break }
+        try {
+            Invoke-RestMethod "$root/api/" -Headers @{ Authorization = "Bearer $haTok" } -TimeoutSec 20 | Out-Null
+            Say 'Home Assistant répond et accepte le jeton.' Green
+        } catch {
+            $code = 0
+            try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+            if ($code -eq 401 -or $code -eq 403) { Say 'Jeton refusé par Home Assistant. Recommence.' Yellow; $haTok = $null; continue }
+            Say "Home Assistant ne répond pas depuis ce PC ($(if ($code) { "erreur $code" } else { 'pas de réponse' }))." Yellow
+            if (-not (YesNo "Envoyer quand même à la montre ?" $false)) { $haTok = $null; continue }
+        }
+        Send-ToApp @{ ha_url = $mcpUrl; ha_token = $haTok }
+        $haTok = $null
+        Say "Home Assistant configuré ($mcpUrl). Menu ⋯ > Home Assistant pour l'activer ou le couper." Green
+        break
+    }
 }
 
 Wake

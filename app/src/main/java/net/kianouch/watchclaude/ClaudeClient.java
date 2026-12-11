@@ -20,6 +20,8 @@ import com.anthropic.models.beta.messages.BetaThinkingConfigAdaptive;
 import com.anthropic.models.beta.messages.BetaThinkingPrefixMismatchBehavior;
 import com.anthropic.models.beta.messages.BetaUserLocation;
 import com.anthropic.models.beta.messages.BetaWebSearchTool20260318;
+import com.anthropic.models.beta.messages.BetaMcpToolset;
+import com.anthropic.models.beta.messages.BetaRequestMcpServerUrlDefinition;
 import com.anthropic.models.beta.messages.MessageCreateParams;
 
 import java.time.ZonedDateTime;
@@ -64,6 +66,8 @@ final class ClaudeClient {
     private String system;
     /** Mémoire (importée + « retiens que… ») : prise en compte au début de chaque conversation. */
     private volatile String memory = "";
+    /** Home Assistant (serveur MCP de HA, appelé par l'API Anthropic) : null = désactivé. */
+    private volatile String haUrl, haToken;
     private AnthropicClient client;
     private String clientKey;
     private volatile StreamResponse<BetaRawMessageStreamEvent> current;
@@ -178,6 +182,16 @@ final class ClaudeClient {
                                 .country(Locale.getDefault().getCountry().isEmpty() ? "FR" : Locale.getDefault().getCountry())
                                 .build())
                         .build());
+        String ha = haUrl;
+        if (ha != null) {
+            // Connecteur MCP : l'API Anthropic appelle elle-même le serveur MCP de Home Assistant.
+            BetaRequestMcpServerUrlDefinition.Builder srv = BetaRequestMcpServerUrlDefinition.builder()
+                    .name(HA_SERVER).url(ha);
+            if (haToken != null && !haToken.isEmpty()) srv.authorizationToken(haToken);
+            p.addMcpServer(srv.build())
+                    .addTool(BetaMcpToolset.builder().mcpServerName(HA_SERVER).build())
+                    .addBeta(AnthropicBeta.MCP_CLIENT_2025_11_20);
+        }
         if (!model.startsWith("claude-haiku")) {
             // Repli côté serveur si la réponse est refusée (pas disponible pour Haiku).
             p.fallbacksDefault().addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01);
@@ -224,9 +238,16 @@ final class ClaudeClient {
     }
 
     /** Le message système reste figé pendant une conversation (sinon la réflexion gardée est invalidée). */
+    void setHomeAssistant(String url, String token) {
+        haUrl = url;
+        haToken = token;
+    }
+
     void setMemory(String text) {
         memory = text == null ? "" : text;
     }
+
+    private static final String HA_SERVER = "home-assistant";
 
     private static String systemPrompt(String memory) {
         String base = "Tu es Claude, sur la montre connectée de l'utilisateur (Galaxy Watch, petit écran rond). "
@@ -238,6 +259,8 @@ final class ClaudeClient {
                 + "Pour la météo, l'actualité ou tout ce qui change, utilise la recherche web.\n"
                 + "Chaque question se termine par l'heure locale entre parenthèses (fuseau "
                 + TimeZone.getDefault().getID() + ") : sers-t'en pour la date et l'heure, sans la répéter.";
+        base += "\nSi les outils Home Assistant sont disponibles, sers-t'en pour la maison (lumières, chauffage, "
+                + "capteurs, scènes…) : agis directement quand la demande est claire, puis confirme en une phrase.";
         return memory.isEmpty() ? base : base + "\n\n" + memory;
     }
 }
