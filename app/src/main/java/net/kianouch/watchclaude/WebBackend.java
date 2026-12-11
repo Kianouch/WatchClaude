@@ -85,6 +85,9 @@ final class WebBackend {
         session.open(runtime);
         view = new GeckoView(activity);
         view.setSession(session);
+        // Le clavier de la montre ne s'ouvre que si la page peut prendre le focus.
+        view.setFocusable(true);
+        view.setFocusableInTouchMode(true);
         pendingUrl = prefs.getString(PREF_LAST_URL, HOME_URL);
         runtime.getWebExtensionController()
                 .ensureBuiltIn(EXT_URL, EXT_ID)
@@ -131,6 +134,20 @@ final class WebBackend {
     /** Secours : nouvelle conversation avec la question dans l'adresse. */
     void askInNewConversation(String text) {
         load(HOME_URL + "?q=" + Uri.encode(text));
+    }
+
+    /** Écrit un texte dans le champ de la page (e-mail, code de connexion…), et valide si demandé. */
+    void typeIntoPage(String text, boolean submit) {
+        JSONObject o = json("type", "type", "text", text);
+        try {
+            o.put("submit", submit);
+        } catch (JSONException ignored) {
+        }
+        send(o);
+    }
+
+    void focusPage() {
+        if (view != null) view.requestFocus();
     }
 
     void stop() {
@@ -223,6 +240,15 @@ final class WebBackend {
         return h.equals("claude.ai") || h.endsWith(".claude.ai");
     }
 
+    /** Connexion « Continuer avec Google » : ces pages s'ouvrent dans l'appli (sinon rien ne s'ouvre sur la montre). */
+    static boolean isSignIn(Uri uri) {
+        String h = uri.getHost();
+        if (h == null || !"https".equals(uri.getScheme())) return false;
+        h = h.toLowerCase();
+        return h.equals("accounts.google.com") || h.startsWith("accounts.google.")
+                || h.equals("accounts.youtube.com") || h.equals("appleid.apple.com");
+    }
+
     private static boolean isClaudeOrigin(String url) {
         Uri u = Uri.parse(url);
         return "https".equals(u.getScheme()) && isInternal(u);
@@ -244,14 +270,21 @@ final class WebBackend {
                 }
                 return GeckoResult.allow();
             }
-            host.openExternally(uri);   // seul claude.ai s'ouvre dans l'appli
+            if (isSignIn(uri)) {
+                if (request.target == TARGET_WINDOW_NEW) {
+                    s.loadUri(request.uri);
+                    return GeckoResult.deny();
+                }
+                return GeckoResult.allow();
+            }
+            host.openExternally(uri);   // seul claude.ai (et sa connexion) s'ouvre dans l'appli
             return GeckoResult.deny();
         }
 
         @Override
         public GeckoResult<GeckoSession> onNewSession(GeckoSession s, String uri) {
             Uri u = Uri.parse(uri);
-            if (isInternal(u) && "https".equals(u.getScheme())) s.loadUri(uri);
+            if ((isInternal(u) && "https".equals(u.getScheme())) || isSignIn(u)) s.loadUri(uri);
             else host.openExternally(u);
             return null;
         }

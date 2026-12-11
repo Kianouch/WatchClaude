@@ -171,12 +171,60 @@
       awaiting = null;
     } else if (msg.type === "last") {
       sendLast();
+    } else if (msg.type === "type") {
+      typeIntoPage(String(msg.text || ""), !!msg.submit);
     } else if (msg.type === "voice") {
       const b = findVoiceButton();
       if (b) b.click();
       post({ type: "voice", found: !!b });
     }
   });
+
+  // --- Saisie depuis le clavier de l'appli (connexion : e-mail, code) ---
+  function isField(el) {
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    if (el.tagName === "TEXTAREA") return true;
+    return el.tagName === "INPUT" && !/^(hidden|checkbox|radio|submit|button)$/i.test(el.type || "");
+  }
+
+  function visible(el) {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function targetField() {
+    const a = document.activeElement;
+    if (isField(a)) return a;
+    const all = Array.from(document.querySelectorAll('input[type="email"], input[autocomplete="one-time-code"], input[type="text"], input:not([type]), input[type="tel"], input[type="number"], textarea'));
+    return all.find((el) => visible(el) && !el.disabled && !el.value) || all.find((el) => visible(el) && !el.disabled) || null;
+  }
+
+  function typeIntoPage(text, submit) {
+    const el = targetField();
+    if (!el) { post({ type: "typed", ok: false }); return; }
+    el.focus();
+    if (el.select) el.select();
+    let ok = false;
+    try { ok = document.execCommand("insertText", false, text); } catch (e) { ok = false; }
+    if (!ok || (el.value !== undefined && el.value !== text && !el.isContentEditable)) {
+      // Repli : on écrit la valeur directement et on prévient la page (React voit le changement).
+      el.value = text;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    if (submit) {
+      setTimeout(() => {
+        const form = el.form;
+        const btn = (form && form.querySelector('button[type="submit"], button:not([type])'))
+            || Array.from(document.querySelectorAll("button")).find((b) =>
+                visible(b) && !b.disabled && /continu|suivant|next|verify|vérif|connexion|log ?in|sign ?in/i.test(b.innerText || ""));
+        if (btn) btn.click();
+        else if (form && form.requestSubmit) form.requestSubmit();
+      }, 300);
+    }
+    post({ type: "typed", ok: true });
+  }
 
   function sendLast() {
     const r = lastReply();

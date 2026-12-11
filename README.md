@@ -70,6 +70,11 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 
 ## Historique des versions
 
+### 0.10
+- **Correction : impossible de taper son e-mail sur la page de connexion claude.ai.** La page reçoit maintenant le focus du clavier de la montre quand on touche un champ.
+- **Bouton ⌨ dans la vue claude.ai** (à gauche du ←) : saisie native de la montre (clavier, dictée), le texte est placé dans le champ de la page puis validé. Sert pour l'e-mail, puis pour le code reçu par mail.
+- **« Continuer avec Google »** : les pages de connexion Google s'ouvrent maintenant dans l'appli au lieu de ne rien faire (Google peut toutefois refuser une connexion depuis un navigateur intégré ; dans ce cas, passe par l'e-mail et le code).
+
 ### 0.9
 - **Mode claude.ai (par défaut)** : WatchClaude repasse par ton compte claude.ai (moteur Firefox embarqué, comme OttoClaude) et sait donc tout ce que sait ton Claude : mémoire, historique, projets, connecteurs. Tout en gardant la nouvelle interface : écoute dans l'appli, lecture à voix haute, assistant par défaut. Première fois : connexion sur la page claude.ai (« Continuer avec l'e-mail »).
 - **Mode API** toujours disponible : menu ⋯ > Mode (clé API, modèle au choix).

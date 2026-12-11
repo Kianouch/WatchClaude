@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
     private WebBackend web;
     private FrameLayout webContainer;
     private View watchView;
-    private ImageButton btnBack;
+    private ImageButton btnBack, btnPageKeyboard;
     private boolean fullView, fullViewForLogin;
     private String lastQuestion;
     private final Runnable replyTimeout = () -> {
@@ -247,6 +247,15 @@ public class MainActivity extends Activity {
         lp.bottomMargin = dp(6);
         all.addView(btnBack, lp);
         btnBack.setVisibility(View.GONE);
+        // Clavier de l'appli pour écrire dans la page (e-mail, code), si celui de la page ne s'ouvre pas.
+        btnPageKeyboard = roundButton(R.drawable.ic_keyboard, R.drawable.btn_small_bg, "Écrire dans la page",
+                v -> typeIntoPage());
+        FrameLayout.LayoutParams klp = new FrameLayout.LayoutParams(dp(40), dp(40),
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        klp.bottomMargin = dp(6);
+        klp.leftMargin = -dp(96);
+        all.addView(btnPageKeyboard, klp);
+        btnPageKeyboard.setVisibility(View.GONE);
         return all;
     }
 
@@ -279,7 +288,9 @@ public class MainActivity extends Activity {
         if (!fullView) fullViewForLogin = false;
         watchView.setVisibility(fullView ? View.GONE : View.VISIBLE);
         btnBack.setVisibility(fullView ? View.VISIBLE : View.GONE);
-        if (!fullView) scroll.requestFocus();
+        btnPageKeyboard.setVisibility(fullView ? View.VISIBLE : View.GONE);
+        if (fullView) web.focusPage();
+        else scroll.requestFocus();
     }
 
     private void askWeb(String question) {
@@ -300,6 +311,15 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(replyTimeout);
         handler.postDelayed(replyTimeout, REPLY_TIMEOUT_MS);
         web.ask(question + SHORT_SUFFIX);
+    }
+
+    /** Saisie native (e-mail, code) envoyée dans le champ de la page, puis validée. */
+    private void typeIntoPage() {
+        promptText(web.isLogin() ? "E-mail ou code reçu" : "Texte à écrire dans la page", "", "Valider", t -> {
+            if (t.isEmpty()) return;
+            web.typeIntoPage(t, true);
+            web.focusPage();
+        });
     }
 
     /** On n'affiche pas la consigne « réponds brièvement » ajoutée à la question. */
