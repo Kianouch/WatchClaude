@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_SPEECH = 1;
     private static final int REQ_PERMS = 2;
+    private static final int REQ_MIC = 3;
 
     /** Écran en cours, pour l'avis de mise à jour en arrière-plan (voir Updater). */
     static volatile MainActivity current;
@@ -86,6 +87,7 @@ public class MainActivity extends Activity {
     private ApiKeyStore keys;
     private Updater updater;
     private Speaker speaker;
+    private VoiceInput voice;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private ScrollView scroll;
@@ -103,6 +105,7 @@ public class MainActivity extends Activity {
         keys = new ApiKeyStore(prefs);
         setContentView(makeWatchView());
         speaker = new Speaker(this);
+        voice = new VoiceInput(this, new VoiceCallbacks());
         current = this;
 
         String q = prefs.getString(PREF_LAST_Q, null);
@@ -154,7 +157,7 @@ public class MainActivity extends Activity {
         boolean launch = Intent.ACTION_MAIN.equals(action);
         if (!keys.has() || waiting) return;
         if (assist || (launch && prefs.getBoolean(PREF_AUTO_LISTEN, true))) {
-            // Petit délai : laisser l'écran s'afficher avant d'ouvrir la dictée.
+            // Petit délai : laisser l'écran s'afficher avant d'écouter.
             handler.postDelayed(this::dictate, 250);
         }
     }
@@ -173,8 +176,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (voice.isListening()) {
+            voice.cancel();
+            endListeningUi();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         if (current == this) current = null;
+        voice.destroy();
         handler.removeCallbacksAndMessages(null);
         speaker.shutdown();
         super.onDestroy();
@@ -324,6 +337,10 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ poser une question
 
     private void onMicPressed() {
+        if (voice.isListening()) {
+            voice.finish();          // j'ai fini de parler : on envoie
+            return;
+        }
         if (speaker.isSpeaking()) {
             speaker.stop();
             return;
@@ -338,12 +355,77 @@ public class MainActivity extends Activity {
         dictate();
     }
 
-    /** Dictée de la montre (reconnaissance vocale de Samsung ou Google). */
+    /** Écoute dans l'appli : pas d'écran plein de Google, le texte s'affiche en direct sur l'écran rond. */
     private void dictate() {
         if (!keys.has()) {
             editApiKey();
             return;
         }
+        if (waiting || voice.isListening()) return;
+        if (!VoiceInput.available(this)) {
+            dictateWithSystemScreen();
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        speaker.stop();
+        setStatus("Je t'écoute…");
+        showExchange("", "");
+        questionText.setVisibility(View.VISIBLE);
+        questionText.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSize());
+        questionText.setTextColor(0xFFECE7DE);
+        btnMic.setImageResource(R.drawable.ic_mic);
+        btnMic.setContentDescription("J'ai fini de parler");
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        voice.start();
+    }
+
+    private void endListeningUi() {
+        btnMic.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+        questionText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        questionText.setTextColor(0xFFA39E94);
+        if (!waiting) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private class VoiceCallbacks implements VoiceInput.Listener {
+        @Override
+        public void onReady() {
+            setStatus("Je t'écoute…");
+        }
+
+        @Override
+        public void onLevel(float rms) {
+            // Le bouton micro « respire » avec la voix.
+            float s = 1f + Math.max(0f, Math.min(10f, rms)) / 28f;
+            btnMic.setScaleX(s);
+            btnMic.setScaleY(s);
+        }
+
+        @Override
+        public void onPartial(String text) {
+            questionText.setText(text);
+            questionText.setVisibility(View.VISIBLE);
+        }
+
+        @Override
+        public void onFinal(String text) {
+            endListeningUi();
+            ask(text);
+        }
+
+        @Override
+        public void onFailed(String message, boolean permission) {
+            endListeningUi();
+            showExchange(null, null);
+            setStatus(message == null ? "" : message);
+            if (permission) requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+        }
+    }
+
+    /** Secours si la montre n'offre pas la reconnaissance vocale aux applis : écran de dictée du système. */
+    private void dictateWithSystemScreen() {
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR");
@@ -354,6 +436,14 @@ public class MainActivity extends Activity {
             toast("Pas de dictée sur cette montre : utilise le clavier");
             typeQuestion();
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code != REQ_MIC) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) dictate();
+        else setStatus("Sans le micro, utilise le clavier (ou autorise-le dans les paramètres).");
     }
 
     @Override
@@ -433,7 +523,7 @@ public class MainActivity extends Activity {
         prefs.edit().putString(PREF_LAST_Q, question).putString(PREF_LAST_A, answer).apply();
         // Petite vibration : la réponse est là.
         getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CONFIRM);
-        if (prefs.getBoolean(PREF_TTS, false)) speaker.speak(answer);
+        if (prefs.getBoolean(PREF_TTS, true)) speaker.speak(answer);
     }
 
     private void newConversation() {
@@ -482,7 +572,7 @@ public class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        boolean tts = prefs.getBoolean(PREF_TTS, false);
+        boolean tts = prefs.getBoolean(PREF_TTS, true);
         boolean auto = prefs.getBoolean(PREF_AUTO_LISTEN, true);
         int size = prefs.getInt(PREF_TEXT_SIZE, 1);
         String[] items = {

@@ -15,11 +15,11 @@ WatchClaude est une appli Wear OS qui met Claude au poignet, sur la **Samsung Ga
 
 | Bouton | Action |
 |---|---|
-| 🎙️ Micro (orange, au centre) | Dicte ta question ; pendant une réponse : stop ; pendant la lecture : se taire |
+| 🎙️ Micro (orange, au centre) | WatchClaude t'écoute (texte en direct, envoi quand tu te tais ; toucher = envoyer tout de suite) ; pendant une réponse : stop ; pendant la lecture : se taire |
 | ⌨️ Clavier (à gauche) | Écrire la question |
 | ⋯ Menu (à droite) | Nouvelle conversation, questions rapides, modèle, lecture à voix haute, écoute dès l'ouverture, taille du texte, clé API, mises à jour |
 
-La réponse s'affiche pendant que Claude l'écrit, puis la montre vibre. Fais défiler au doigt.
+La réponse s'affiche pendant que Claude l'écrit, puis la montre vibre et la lit à voix haute (désactivable). Fais défiler au doigt.
 
 ## Clé API
 
@@ -65,6 +65,11 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 - Numéro de version : `appVersion` dans `app/build.gradle` ; historique dans `CHANGELOG.md`.
 
 ## Historique des versions
+
+### 0.7
+- **Vrai assistant vocal** : plus de grand écran Google pour la dictée. WatchClaude écoute lui-même : « Je t'écoute… », ta phrase s'affiche en direct sur l'écran rond, le bouton micro bat au rythme de ta voix, et la question part toute seule quand tu te tais (ou touche le micro pour l'envoyer tout de suite).
+- **Réponses lues à voix haute** par défaut (voix française de la montre) ; désactivable dans le menu > Lecture à voix haute.
+- Si la montre ne propose pas la reconnaissance vocale aux applis, retour automatique à l'écran de dictée du système.
 
 ### 0.6
 - **Correction : erreur 400 à la 2e question** (« Invalid `signature` in `thinking` block »). Le message système changeait à chaque minute (il contenait l'heure), ce qui invalidait la réflexion de Claude gardée dans l'historique. Il est maintenant figé pour toute la conversation, l'heure part avec chaque question, et un bloc de réflexion qui ne correspond plus (changement de modèle…) est simplement écarté.

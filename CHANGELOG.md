@@ -1,5 +1,10 @@
 # Versions
 
+## 0.7
+- **Vrai assistant vocal** : plus de grand écran Google pour la dictée. WatchClaude écoute lui-même : « Je t'écoute… », ta phrase s'affiche en direct sur l'écran rond, le bouton micro bat au rythme de ta voix, et la question part toute seule quand tu te tais (ou touche le micro pour l'envoyer tout de suite).
+- **Réponses lues à voix haute** par défaut (voix française de la montre) ; désactivable dans le menu > Lecture à voix haute.
+- Si la montre ne propose pas la reconnaissance vocale aux applis, retour automatique à l'écran de dictée du système.
+
 ## 0.6
 - **Correction : erreur 400 à la 2e question** (« Invalid `signature` in `thinking` block »). Le message système changeait à chaque minute (il contenait l'heure), ce qui invalidait la réflexion de Claude gardée dans l'historique. Il est maintenant figé pour toute la conversation, l'heure part avec chaque question, et un bloc de réflexion qui ne correspond plus (changement de modèle…) est simplement écarté.
 - Si l'API refuse quand même l'historique, la question est reposée dans une conversation neuve.
