@@ -9,14 +9,12 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.RecognizerIntent;
 import android.text.InputType;
-import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -35,93 +33,66 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-import org.mozilla.geckoview.AllowOrDeny;
-import org.mozilla.geckoview.GeckoResult;
-import org.mozilla.geckoview.GeckoRuntime;
-import org.mozilla.geckoview.GeckoRuntimeSettings;
-import org.mozilla.geckoview.GeckoSession;
-import org.mozilla.geckoview.GeckoSession.PermissionDelegate.MediaSource;
-import org.mozilla.geckoview.GeckoView;
-import org.mozilla.geckoview.WebExtension;
-import org.mozilla.geckoview.WebRequestError;
-
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * WatchClaude : Claude sur la Galaxy Watch Ultra 2 (version : voir app/build.gradle).
  *
- * Même principe que OttoClaude : claude.ai tourne dans un moteur Firefox (GeckoView) embarqué,
- * avec ton compte claude.ai. Par-dessus, une interface ronde faite pour la montre :
- * - gros bouton micro : dictée de la montre, la question part dans claude.ai ;
- * - la réponse s'affiche en gros et défile (doigt ou couronne), vibration à la fin ;
- * - menu ⋯ : nouvelle conversation, questions rapides, lecture à voix haute, taille du texte,
- *   vue complète de claude.ai (connexion, historique), mode vocal, mises à jour.
+ * Depuis la 0.4, l'appli parle directement à l'API Anthropic (clé API stockée chiffrée sur la montre),
+ * sans moteur web : appli légère, réponses plus rapides, moins de batterie.
+ * - gros bouton micro : dictée de la montre, réponse affichée en direct, vibration à la fin ;
+ * - ouverture par l'assistant de la montre (si elle le permet) ou par le double appui sur une touche :
+ *   la dictée démarre tout de suite ;
+ * - menu ⋯ : nouvelle conversation, questions rapides, modèle (Opus / Sonnet / Haiku), lecture à voix
+ *   haute, écoute à l'ouverture, taille du texte, clé API, mises à jour.
  */
 public class MainActivity extends Activity {
 
-    private static final String HOME_URL = "https://claude.ai/new";
-    private static final String NATIVE_APP = "watchclaude";
-    private static final String EXT_ID = "watchclaude@kianouch.net";
-    private static final String EXT_URL = "resource://android/assets/ext/";
     private static final String PREFS = "watchclaude";
-    private static final String PREF_LAST_URL = "last_url";
+    private static final String PREF_MODEL = "model";
     private static final String PREF_TTS = "tts_enabled";
-    private static final String PREF_SHORT = "short_answers";
+    private static final String PREF_AUTO_LISTEN = "auto_listen";
     private static final String PREF_TEXT_SIZE = "text_size";
     private static final String PREF_PROMPTS = "quick_prompts";
+    private static final String PREF_LAST_Q = "last_question";
+    private static final String PREF_LAST_A = "last_answer";
 
-    private static final String SHORT_SUFFIX = "\n\n(Réponds brièvement : je lis sur l'écran rond d'une montre.)";
+    /** Clé API envoyée depuis l'ordinateur : adb shell am start … --es api_key sk-ant-… */
+    static final String EXTRA_API_KEY = "api_key";
+
     private static final String[] DEFAULT_PROMPTS = {
             "Quel temps fera-t-il aujourd'hui ?",
-            "Quoi de neuf à la maison ? (Home Assistant)",
-            "Résume mes derniers mails importants",
-            "Rappelle-moi ce que j'ai à faire aujourd'hui"
+            "Quoi de neuf dans l'actualité ce matin ?",
+            "Donne-moi une idée de repas rapide pour ce soir",
+            "Traduis en anglais : "
     };
     private static final int[] TEXT_SIZES = {15, 18, 22};
     private static final String[] TEXT_SIZE_NAMES = {"normal", "grand", "très grand"};
-    private static final long REPLY_TIMEOUT_MS = 90_000;
 
     private static final int REQ_SPEECH = 1;
     private static final int REQ_PERMS = 2;
 
-    private static GeckoRuntime runtime;
     /** Écran en cours, pour l'avis de mise à jour en arrière-plan (voir Updater). */
     static volatile MainActivity current;
 
-    private GeckoSession session;
-    private GeckoView geckoView;
-    private boolean pageLoaded;
-    private String pendingUrl;
-    private boolean canGoBack;
-    private WebExtension.Port port;
-
-    // État de la page claude.ai (envoyé par le script injecté).
-    private boolean pageLogin;
-    private boolean pageComposer;
+    /** Conversation gardée tant que l'appli vit (remise à zéro après 30 min sans question). */
+    private static final ClaudeClient claude = new ClaudeClient();
+    private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 
     private SharedPreferences prefs;
+    private ApiKeyStore keys;
     private Updater updater;
     private Speaker speaker;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    // Interface ronde
-    private FrameLayout watchView;
     private ScrollView scroll;
     private TextView statusText, questionText, answerText;
-    private ImageButton btnMic, btnKeyboard, btnMenu, btnBack;
-    private boolean fullView;
-    private boolean fullViewForLogin;
+    private ImageButton btnMic;
     private boolean waiting;
-    private String lastQuestion;
-    private final Runnable replyTimeout = () -> {
-        if (!waiting) return;
-        setWaiting(false);
-        setStatus("Pas de réponse pour l'instant. Menu ⋯ > Voir claude.ai");
-    };
+    private long askId;
 
     // ------------------------------------------------------------------ cycle de vie
 
@@ -129,66 +100,28 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-
-        if (runtime == null) {
-            GeckoRuntimeSettings settings = new GeckoRuntimeSettings.Builder()
-                    .javaScriptEnabled(true)
-                    .remoteDebuggingEnabled(false)
-                    .automaticFontSizeAdjustment(false)
-                    .fontSizeFactor(1.15f)
-                    // Écran OLED : thème sombre, toujours.
-                    .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_DARK)
-                    .build();
-            runtime = GeckoRuntime.create(getApplicationContext(), settings);
-        }
-
-        session = new GeckoSession();
-        session.setNavigationDelegate(new Nav());
-        session.setPermissionDelegate(new Perms());
-        session.open(runtime);
-
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
-        geckoView = new GeckoView(this);
-        geckoView.setSession(session);
-        root.addView(geckoView, matchParent());
-        root.addView(makeWatchView(), matchParent());
-        btnBack = roundButton(R.drawable.ic_back, R.drawable.btn_voice_bg, 40, "Retour à la montre",
-                v -> showFullView(false));
-        FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(dp(40), dp(40),
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        backLp.bottomMargin = dp(6);
-        root.addView(btnBack, backLp);
-        setContentView(root);
-        showFullView(false);
-
+        keys = new ApiKeyStore(prefs);
+        setContentView(makeWatchView());
         speaker = new Speaker(this);
         current = this;
 
-        pendingUrl = prefs.getString(PREF_LAST_URL, HOME_URL);
-        setStatus("Chargement de claude.ai…");
-
-        // On installe d'abord le petit module qui fait le pont avec claude.ai, puis on charge la page.
-        runtime.getWebExtensionController()
-                .ensureBuiltIn(EXT_URL, EXT_ID)
-                .accept(ext -> {
-                    session.getWebExtensionController().setMessageDelegate(ext, new Bridge(), NATIVE_APP);
-                    loadPending();
-                }, e -> {
-                    setStatus("Module interne indisponible : " + e);
-                    loadPending();
-                });
+        String q = prefs.getString(PREF_LAST_Q, null);
+        String a = prefs.getString(PREF_LAST_A, null);
+        if (a != null && !claude.isEmpty()) showExchange(q, a);
+        else showExchange(null, "Touche le micro et pose ta question.");
+        if (!keys.has()) setStatus("Ajoute ta clé API : menu ⋯ > Clé API");
 
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_PERMS);
         }
 
-        // Mise à jour intégrée depuis les releases GitHub (comme OttoClaude).
         updater = new Updater(this);
         Updater.schedule(this);
         if (getIntent().getBooleanExtra(Updater.EXTRA_OFFER, false)) updater.check(true);
         else updater.checkDaily(prefs);
+
+        if (savedInstanceState == null) handleIntent(getIntent());
     }
 
     void offerUpdateNow() {
@@ -199,7 +132,31 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent.getBooleanExtra(Updater.EXTRA_OFFER, false)) updater.check(true);
+        if (intent.getBooleanExtra(Updater.EXTRA_OFFER, false)) {
+            updater.check(true);
+            return;
+        }
+        handleIntent(intent);
+    }
+
+    /** Clé API reçue de l'ordinateur ; ouverture par l'assistant ou le lanceur : on écoute tout de suite. */
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        String key = intent.getStringExtra(EXTRA_API_KEY);
+        if (key != null && !key.trim().isEmpty()) {
+            intent.removeExtra(EXTRA_API_KEY);
+            saveKey(key);
+            return;
+        }
+        String action = intent.getAction();
+        boolean assist = Intent.ACTION_ASSIST.equals(action) || Intent.ACTION_VOICE_COMMAND.equals(action)
+                || "android.intent.action.VOICE_ASSIST".equals(action);
+        boolean launch = Intent.ACTION_MAIN.equals(action);
+        if (!keys.has() || waiting) return;
+        if (assist || (launch && prefs.getBoolean(PREF_AUTO_LISTEN, true))) {
+            // Petit délai : laisser l'écran s'afficher avant d'ouvrir la dictée.
+            handler.postDelayed(this::dictate, 250);
+        }
     }
 
     @Override
@@ -210,12 +167,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Bouton retour / balayage : vue complète -> montre ; montre -> on cache l'appli sans la fermer.
-        if (fullView) {
-            if (canGoBack && !fullViewForLogin) session.goBack();
-            else showFullView(false);
-            return;
-        }
+        // Bouton retour / balayage : on met l'appli de côté (la conversation reste).
         speaker.stop();
         moveTaskToBack(true);
     }
@@ -225,34 +177,14 @@ public class MainActivity extends Activity {
         if (current == this) current = null;
         handler.removeCallbacksAndMessages(null);
         speaker.shutdown();
-        if (session != null) session.close();
         super.onDestroy();
-    }
-
-    // ------------------------------------------------------------------ chargement
-
-    private void loadPending() {
-        if (pageLoaded || pendingUrl == null) return;
-        pageLoaded = true;
-        session.loadUri(pendingUrl);
-        pendingUrl = null;
-    }
-
-    private void load(String url) {
-        if (pageLoaded) session.loadUri(url);
-        else pendingUrl = url;
-    }
-
-    private static String askUrl(String question) {
-        return HOME_URL + "?q=" + Uri.encode(question);
     }
 
     // ------------------------------------------------------------------ interface ronde
 
     private View makeWatchView() {
-        watchView = new FrameLayout(this);
-        watchView.setBackgroundColor(Color.BLACK);
-        watchView.setClickable(true);   // la page claude.ai en dessous ne reçoit rien
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
 
         int w = getResources().getDisplayMetrics().widthPixels;
         int side = Math.round(w * 0.12f);           // marges pour l'écran rond
@@ -271,7 +203,6 @@ public class MainActivity extends Activity {
         questionText = text(13, 0xFFA39E94, true);
         answerText = text(textSize(), 0xFFECE7DE, false);
         answerText.setLineSpacing(0, 1.15f);
-        answerText.setTextIsSelectable(false);
         col.addView(statusText);
         col.addView(questionText);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
@@ -279,7 +210,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(6);
         col.addView(answerText, alp);
         scroll.addView(col);
-        watchView.addView(scroll, matchParent());
+        root.addView(scroll, matchParent());
 
         // Couronne / lunette rotative : fait défiler la réponse.
         scroll.setOnGenericMotionListener((v, ev) -> {
@@ -297,28 +228,27 @@ public class MainActivity extends Activity {
         View fade = new View(this);
         fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
                 new int[]{0xFF000000, 0xE6000000, 0x00000000}));
-        watchView.addView(fade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(92),
+        root.addView(fade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(92),
                 Gravity.BOTTOM));
 
         // Boutons : clavier, micro (gros), menu.
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        btnKeyboard = roundButton(R.drawable.ic_keyboard, R.drawable.btn_small_bg, 44, "Écrire une question",
-                v -> typeQuestion());
-        btnMic = roundButton(R.drawable.ic_mic, R.drawable.btn_voice_bg, 64, "Poser une question à voix haute",
-                v -> onMicPressed());
-        btnMenu = roundButton(R.drawable.ic_more, R.drawable.btn_small_bg, 44, "Menu", v -> showMenu());
+        ImageButton btnKeyboard = roundButton(R.drawable.ic_keyboard, R.drawable.btn_small_bg,
+                "Écrire une question", v -> typeQuestion());
+        btnMic = roundButton(R.drawable.ic_mic, R.drawable.btn_voice_bg,
+                "Poser une question à voix haute", v -> onMicPressed());
+        ImageButton btnMenu = roundButton(R.drawable.ic_more, R.drawable.btn_small_bg, "Menu", v -> showMenu());
         bar.addView(btnKeyboard, sized(44, 0, 8));
         bar.addView(btnMic, sized(64, 0, 0));
         bar.addView(btnMenu, sized(44, 8, 0));
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         blp.bottomMargin = dp(10);
-        watchView.addView(bar, blp);
-
-        showExchange(null, "Touche le micro et pose ta question.");
-        return watchView;
+        root.addView(bar, blp);
+        scroll.requestFocus();
+        return root;
     }
 
     private TextView text(int sp, int color, boolean center) {
@@ -330,7 +260,7 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private ImageButton roundButton(int icon, int bg, int sizeDp, String description, View.OnClickListener click) {
+    private ImageButton roundButton(int icon, int bg, String description, View.OnClickListener click) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(icon);
         b.setBackgroundResource(bg);
@@ -363,23 +293,11 @@ public class MainActivity extends Activity {
         answerText.setVisibility(answer == null || answer.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    /** Vue complète de claude.ai (connexion, historique) ou interface de la montre. */
-    private void showFullView(boolean full) {
-        fullView = full;
-        if (!full) fullViewForLogin = false;
-        watchView.setVisibility(full ? View.GONE : View.VISIBLE);
-        btnBack.setVisibility(full ? View.VISIBLE : View.GONE);
-        if (full) geckoView.requestFocus();
-        else scroll.requestFocus();
-    }
-
     private void setWaiting(boolean on) {
         waiting = on;
-        handler.removeCallbacks(replyTimeout);
         if (on) {
             // L'écran reste allumé le temps que Claude réponde.
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            handler.postDelayed(replyTimeout, REPLY_TIMEOUT_MS);
             btnMic.setImageResource(R.drawable.ic_stop);
             btnMic.setContentDescription("Arrêter la réponse");
         } else {
@@ -394,6 +312,15 @@ public class MainActivity extends Activity {
         return TEXT_SIZES[Math.max(0, Math.min(TEXT_SIZES.length - 1, i))];
     }
 
+    private String model() {
+        return prefs.getString(PREF_MODEL, ClaudeClient.DEFAULT_MODEL);
+    }
+
+    private static String modelName(String id) {
+        for (String[] m : ClaudeClient.MODELS) if (m[0].equals(id)) return m[1];
+        return id;
+    }
+
     // ------------------------------------------------------------------ poser une question
 
     private void onMicPressed() {
@@ -402,7 +329,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (waiting) {
-            send(new JSONObjectBuilder().put("type", "stop").build());
+            askId++;                 // on ignore la fin de la réponse en cours
+            claude.cancel();
             setWaiting(false);
             setStatus("Réponse interrompue");
             return;
@@ -412,6 +340,10 @@ public class MainActivity extends Activity {
 
     /** Dictée de la montre (reconnaissance vocale de Samsung ou Google). */
     private void dictate() {
+        if (!keys.has()) {
+            editApiKey();
+            return;
+        }
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR");
@@ -434,66 +366,108 @@ public class MainActivity extends Activity {
 
     /** Clavier de la montre (qui propose aussi sa propre dictée). */
     private void typeQuestion() {
-        EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        input.setHint("Ta question");
-        AlertDialog d = new AlertDialog.Builder(this)
-                .setView(input)
-                .setPositiveButton("Envoyer", (dd, w) -> {
-                    String q = input.getText().toString().trim();
-                    if (!q.isEmpty()) ask(q);
-                })
-                .setNegativeButton("Annuler", null)
-                .create();
-        input.setOnEditorActionListener((v, actionId, ev) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEND) {
-                String q = input.getText().toString().trim();
-                d.dismiss();
-                if (!q.isEmpty()) ask(q);
-                return true;
-            }
-            return false;
+        promptText("Ta question", "", "Envoyer", q -> {
+            if (!q.isEmpty()) ask(q);
         });
-        d.show();
-        input.requestFocus();
     }
 
     private void ask(String question) {
-        speaker.stop();
-        lastQuestion = question;
-        String full = prefs.getBoolean(PREF_SHORT, true) ? question + SHORT_SUFFIX : question;
-        showExchange(question, "");
-        scroll.scrollTo(0, 0);
-        setWaiting(true);
-        if (pageLogin) {
-            setStatus("Connecte-toi d'abord à claude.ai");
-            setWaiting(false);
-            fullViewForLogin = true;
-            showFullView(true);
+        String key = keys.load();
+        if (key == null) {
+            editApiKey();
             return;
         }
-        setStatus("Envoi…");
-        if (port != null && pageComposer) {
-            send(new JSONObjectBuilder().put("type", "ask").put("text", full).build());
-        } else {
-            // Page pas encore prête : nouvelle conversation avec la question dans l'adresse.
-            load(askUrl(full));
+        speaker.stop();
+        final long id = ++askId;
+        showExchange(question, "");
+        scroll.scrollTo(0, 0);
+        setStatus(modelName(model()) + " réfléchit…");
+        setWaiting(true);
+        final String model = model();
+        worker.execute(() -> {
+            try {
+                claude.ask(key, model, question, new ClaudeClient.Listener() {
+                    @Override
+                    public void onText(String soFar) {
+                        handler.post(() -> {
+                            if (id != askId) return;
+                            setStatus("");
+                            answerText.setText(soFar);
+                            answerText.setVisibility(View.VISIBLE);
+                        });
+                    }
+
+                    @Override
+                    public void onDone(String text) {
+                        handler.post(() -> {
+                            if (id != askId) return;
+                            showResult(question, text, null);
+                        });
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        handler.post(() -> {
+                            if (id != askId) return;
+                            showResult(question, null, message);
+                        });
+                    }
+                });
+            } catch (Throwable t) {
+                // Problème inattendu (bibliothèque, mémoire…) : on l'affiche au lieu de planter.
+                handler.post(() -> {
+                    if (id == askId) showResult(question, null, "Erreur interne : " + t);
+                });
+            }
+        });
+    }
+
+    private void showResult(String question, String answer, String error) {
+        setWaiting(false);
+        if (error != null) {
+            setStatus(error);
+            return;
         }
+        setStatus("");
+        showExchange(question, answer);
+        prefs.edit().putString(PREF_LAST_Q, question).putString(PREF_LAST_A, answer).apply();
+        // Petite vibration : la réponse est là.
+        getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+        if (prefs.getBoolean(PREF_TTS, false)) speaker.speak(answer);
     }
 
     private void newConversation() {
         speaker.stop();
+        askId++;
+        claude.cancel();
+        claude.reset();
         setWaiting(false);
-        lastQuestion = null;
+        prefs.edit().remove(PREF_LAST_Q).remove(PREF_LAST_A).apply();
         showExchange(null, "Nouvelle conversation. Touche le micro.");
         setStatus("");
-        load(HOME_URL);
     }
 
-    private void send(JSONObject msg) {
-        if (port != null) port.postMessage(msg);
+    // ------------------------------------------------------------------ clé API
+
+    private void editApiKey() {
+        promptText("Clé API (sk-ant-…)", "", "Enregistrer", this::saveKey);
+        toast("Plus simple depuis l'ordinateur : voir le README");
+    }
+
+    private void saveKey(String key) {
+        key = key.trim();
+        if (!key.startsWith("sk-ant-")) {
+            toast("Ce n'est pas une clé API Anthropic (sk-ant-…)");
+            return;
+        }
+        try {
+            keys.save(key);
+            claude.reset();
+            setStatus("");
+            showExchange(null, "Clé API enregistrée (" + keys.hint() + "). Touche le micro.");
+        } catch (Exception e) {
+            toast("Impossible d'enregistrer la clé : " + e.getMessage());
+        }
     }
 
     // ------------------------------------------------------------------ menu
@@ -509,16 +483,16 @@ public class MainActivity extends Activity {
 
     private void showMenu() {
         boolean tts = prefs.getBoolean(PREF_TTS, false);
-        boolean shortA = prefs.getBoolean(PREF_SHORT, true);
+        boolean auto = prefs.getBoolean(PREF_AUTO_LISTEN, true);
         int size = prefs.getInt(PREF_TEXT_SIZE, 1);
         String[] items = {
                 "＋ Nouvelle conversation",
                 "⚡ Questions rapides",
+                "🧠 Modèle : " + modelName(model()),
                 "🔊 Lecture à voix haute : " + (tts ? "oui" : "non"),
-                "✂ Réponses courtes : " + (shortA ? "oui" : "non"),
+                "🎙 Écoute dès l'ouverture : " + (auto ? "oui" : "non"),
                 "🔠 Texte : " + TEXT_SIZE_NAMES[size],
-                "🌐 Voir claude.ai (connexion, historique)",
-                "🎙 Mode vocal de claude.ai (essai)",
+                "🔑 Clé API : " + keys.hint(),
                 "⬇ Mises à jour (version " + Updater.installedVersion(this) + ")"
         };
         new AlertDialog.Builder(this)
@@ -526,25 +500,41 @@ public class MainActivity extends Activity {
                     switch (which) {
                         case 0: newConversation(); break;
                         case 1: showPrompts(); break;
-                        case 2:
+                        case 2: chooseModel(); break;
+                        case 3:
                             prefs.edit().putBoolean(PREF_TTS, !tts).apply();
                             if (tts) speaker.stop();
                             toast(!tts ? "Réponses lues à voix haute" : "Lecture coupée");
                             break;
-                        case 3:
-                            prefs.edit().putBoolean(PREF_SHORT, !shortA).apply();
-                            toast(!shortA ? "Claude répondra brièvement" : "Réponses complètes");
-                            break;
                         case 4:
+                            prefs.edit().putBoolean(PREF_AUTO_LISTEN, !auto).apply();
+                            toast(!auto ? "La dictée démarre à l'ouverture" : "Plus de dictée à l'ouverture");
+                            break;
+                        case 5:
                             int next = (size + 1) % TEXT_SIZES.length;
                             prefs.edit().putInt(PREF_TEXT_SIZE, next).apply();
                             answerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_SIZES[next]);
                             break;
-                        case 5: showFullView(true); break;
-                        case 6: startVoiceMode(); break;
+                        case 6: editApiKey(); break;
                         case 7: updater.check(true); break;
                         default: break;
                     }
+                })
+                .show();
+    }
+
+    private void chooseModel() {
+        String[] names = new String[ClaudeClient.MODELS.length];
+        int checked = 0;
+        for (int i = 0; i < names.length; i++) {
+            names[i] = ClaudeClient.MODELS[i][1];
+            if (ClaudeClient.MODELS[i][0].equals(model())) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setSingleChoiceItems(names, checked, (d, which) -> {
+                    prefs.edit().putString(PREF_MODEL, ClaudeClient.MODELS[which][0]).apply();
+                    toast("Modèle : " + names[which]);
+                    d.dismiss();
                 })
                 .show();
     }
@@ -574,249 +564,36 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** Mode vocal de claude.ai : on affiche la page et on clique sur son bouton. */
-    private void startVoiceMode() {
-        if (port == null) {
-            toast("claude.ai n'est pas encore chargé");
-            return;
-        }
-        showFullView(true);
-        send(new JSONObjectBuilder().put("type", "voice").build());
-    }
-
-    // ------------------------------------------------------------------ pont avec claude.ai
-
-    private class Bridge implements WebExtension.MessageDelegate {
-        @Override
-        public void onConnect(WebExtension.Port p) {
-            port = p;
-            p.setDelegate(new WebExtension.PortDelegate() {
-                @Override
-                public void onPortMessage(Object message, WebExtension.Port from) {
-                    if (message instanceof JSONObject) handleBridgeMessage((JSONObject) message);
-                }
-
-                @Override
-                public void onDisconnect(WebExtension.Port from) {
-                    if (port == from) port = null;
-                }
-            });
-        }
-    }
-
-    private void handleBridgeMessage(JSONObject msg) {
-        switch (msg.optString("type")) {
-            case "state":
-                onPageState(msg.optString("href"), msg.optBoolean("login"), msg.optBoolean("composer"));
-                break;
-            case "sent":
-                if (msg.optBoolean("ok")) {
-                    setStatus("Claude réfléchit…");
-                } else if (waiting && lastQuestion != null) {
-                    // Le champ de saisie n'a pas répondu : on repasse par une nouvelle conversation.
-                    String full = prefs.getBoolean(PREF_SHORT, true) ? lastQuestion + SHORT_SUFFIX : lastQuestion;
-                    load(askUrl(full));
-                }
-                break;
-            case "reply": {
-                boolean streaming = msg.optBoolean("streaming");
-                showExchange(lastQuestion, msg.optString("text"));
-                if (streaming) {
-                    setStatus("Claude écrit…");
-                    handler.removeCallbacks(replyTimeout);
-                    handler.postDelayed(replyTimeout, REPLY_TIMEOUT_MS);
-                } else {
-                    setStatus("");
-                    setWaiting(false);
-                    // Petite vibration : la réponse est là.
-                    getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CONFIRM);
-                    if (prefs.getBoolean(PREF_TTS, false)) speaker.speak(msg.optString("text"));
-                }
-                break;
-            }
-            case "last":
-                // Conversation rouverte : on affiche son dernier échange (sauf si une question est en cours).
-                if (!waiting) {
-                    String q = cleanQuestion(msg.optString("question"));
-                    String a = msg.optString("answer");
-                    if (!a.isEmpty() || !q.isEmpty()) {
-                        lastQuestion = q;
-                        showExchange(q, a);
-                    }
-                    if (!pageLogin) setStatus("");
-                }
-                break;
-            case "voice":
-                if (!msg.optBoolean("found")) toast("Bouton du mode vocal introuvable sur cette page");
-                break;
-            default:
-                break;
-        }
-    }
-
-    /** On n'affiche pas la consigne « réponds brièvement » ajoutée à la question. */
-    private static String cleanQuestion(String q) {
-        String marker = SHORT_SUFFIX.trim();
-        int i = q.indexOf(marker);
-        return (i >= 0 ? q.substring(0, i) : q).trim();
-    }
-
-    private void onPageState(String href, boolean login, boolean composer) {
-        pageLogin = login;
-        pageComposer = composer;
-        Uri u = Uri.parse(href);
-        String path = u.getPath() == null ? "" : u.getPath();
-        if ("https".equals(u.getScheme()) && isInternal(u) && path.startsWith("/chat/")) {
-            prefs.edit().putString(PREF_LAST_URL, u.toString()).apply();
-        }
-        if (login) {
-            // Première fois : il faut se connecter sur la page elle-même.
-            setStatus("Connecte-toi à claude.ai");
-            if (!fullView) {
-                fullViewForLogin = true;
-                showFullView(true);
-                toast("Connexion : « Continuer avec l'e-mail », puis le code reçu");
-            }
-        } else if (composer) {
-            if (fullViewForLogin) {
-                showFullView(false);
-                toast("Connecté !");
-            }
-            if (!waiting && statusText.getText().toString().startsWith("C")) setStatus("");
-        }
-    }
-
-    // ------------------------------------------------------------------ navigation
-
-    private static boolean isInternal(Uri uri) {
-        String host = uri.getHost();
-        if (host == null) return false;
-        host = host.toLowerCase();
-        return host.equals("claude.ai") || host.endsWith(".claude.ai");
-    }
-
-    private static boolean isClaudeOrigin(String url) {
-        Uri u = Uri.parse(url);
-        return "https".equals(u.getScheme()) && isInternal(u);
-    }
-
-    private void openExternally(Uri uri) {
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, uri);
-            i.addCategory(Intent.CATEGORY_BROWSABLE);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-        } catch (ActivityNotFoundException e) {
-            toast("Lien impossible à ouvrir sur la montre");
-        }
-    }
-
-    private class Nav implements GeckoSession.NavigationDelegate {
-        @Override
-        public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s, LoadRequest request) {
-            Uri uri = Uri.parse(request.uri);
-            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
-            if (scheme.equals("about") || scheme.equals("data") || scheme.equals("blob")) {
-                return GeckoResult.allow();
-            }
-            if (isInternal(uri)) {
-                if (!scheme.equals("https")) return GeckoResult.deny(); // jamais en clair
-                if (request.target == TARGET_WINDOW_NEW) {
-                    s.loadUri(request.uri);
-                    return GeckoResult.deny();
-                }
-                return GeckoResult.allow();
-            }
-            // Seul claude.ai s'ouvre dans l'appli.
-            openExternally(uri);
-            return GeckoResult.deny();
-        }
-
-        @Override
-        public GeckoResult<GeckoSession> onNewSession(GeckoSession s, String uri) {
-            Uri u = Uri.parse(uri);
-            if (isInternal(u) && "https".equals(u.getScheme())) s.loadUri(uri);
-            else openExternally(u);
-            return null;
-        }
-
-        @Override
-        public GeckoResult<String> onLoadError(GeckoSession s, String uri, WebRequestError error) {
-            // Pas de réseau : message sur la montre et nouvel essai toutes les 5 s
-            // (la question éventuelle est dans l'adresse, elle partira au retour du réseau).
-            String target = (uri != null && isClaudeOrigin(uri)) ? uri : HOME_URL;
-            setStatus("Pas de réseau… nouvel essai dans 5 s");
-            handler.postDelayed(() -> {
-                if (!isFinishing()) session.loadUri(target);
-            }, 5000);
-            String html = "<!doctype html><meta name='viewport' content='width=device-width'>"
-                    + "<body style='background:#000;color:#a39e94;font:16px sans-serif;text-align:center;"
-                    + "padding-top:40%'>Pas de réseau…</body>";
-            return GeckoResult.fromValue("data:text/html;charset=utf-8;base64,"
-                    + Base64.encodeToString(html.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
-        }
-
-        @Override
-        public void onCanGoBack(GeckoSession s, boolean value) {
-            canGoBack = value;
-        }
-    }
-
-    // ------------------------------------------------------------------ autorisations
-
-    private GeckoSession.PermissionDelegate.Callback pendingAndroidPerms;
-
-    private class Perms implements GeckoSession.PermissionDelegate {
-        @Override
-        public void onAndroidPermissionsRequest(GeckoSession s, String[] permissions, Callback callback) {
-            if (permissions == null || permissions.length == 0) {
-                callback.grant();
-                return;
-            }
-            boolean all = true;
-            for (String p : permissions) {
-                if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) all = false;
-            }
-            if (all) {
-                callback.grant();
-                return;
-            }
-            pendingAndroidPerms = callback;
-            requestPermissions(permissions, REQ_PERMS);
-        }
-
-        @Override
-        public void onMediaPermissionRequest(GeckoSession s, String uri, MediaSource[] video,
-                                             MediaSource[] audio, MediaCallback callback) {
-            // Micro seulement (mode vocal), et seulement pour claude.ai en HTTPS. Jamais la caméra.
-            if (!isClaudeOrigin(uri) || audio == null || audio.length == 0
-                    || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                callback.reject();
-                return;
-            }
-            MediaSource mic = audio[0];
-            for (MediaSource m : audio) {
-                if (m.source == MediaSource.SOURCE_MICROPHONE) {
-                    mic = m;
-                    break;
-                }
-            }
-            callback.grant((MediaSource) null, mic);
-        }
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
-        super.onRequestPermissionsResult(code, perms, results);
-        if (code != REQ_PERMS || pendingAndroidPerms == null) return;
-        boolean ok = results.length > 0;
-        for (int r : results) if (r != PackageManager.PERMISSION_GRANTED) ok = false;
-        if (ok) pendingAndroidPerms.grant();
-        else pendingAndroidPerms.reject();
-        pendingAndroidPerms = null;
-    }
-
     // ------------------------------------------------------------------ outils
+
+    private interface TextResult {
+        void accept(String text);
+    }
+
+    /** Petite fenêtre de saisie (clavier de la montre). */
+    private void promptText(String hint, String initial, String ok, TextResult result) {
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        input.setHint(hint);
+        input.setText(initial);
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setView(input)
+                .setPositiveButton(ok, (dd, w) -> result.accept(input.getText().toString().trim()))
+                .setNegativeButton("Annuler", null)
+                .create();
+        input.setOnEditorActionListener((v, actionId, ev) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEND) {
+                d.dismiss();
+                result.accept(input.getText().toString().trim());
+                return true;
+            }
+            return false;
+        });
+        d.show();
+        input.requestFocus();
+    }
 
     private void toast(String msg) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
@@ -824,22 +601,5 @@ public class MainActivity extends Activity {
 
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
-    /** JSONObject sans try/catch partout. */
-    private static final class JSONObjectBuilder {
-        private final JSONObject o = new JSONObject();
-
-        JSONObjectBuilder put(String k, Object v) {
-            try {
-                o.put(k, v);
-            } catch (JSONException ignored) {
-            }
-            return this;
-        }
-
-        JSONObject build() {
-            return o;
-        }
     }
 }

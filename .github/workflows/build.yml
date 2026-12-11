@@ -30,26 +30,20 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      - run: gradle -q :app:dependencies --configuration releaseRuntimeClasspath | grep -i geckoview | head -3 || true
       - name: Lire le numéro de version
         run: echo "APP_VERSION=$(grep -oP "def appVersion = '\K[^']+" app/build.gradle)" >> "$GITHUB_ENV"
-      - name: Renommer les APK (une par type de processeur)
+      - name: Renommer l'APK
         run: |
-          for ABI in armeabi-v7a arm64-v8a; do
-            cp "app/build/outputs/apk/release/app-${ABI}-release.apk" "WatchClaude-${APP_VERSION}-${ABI}.apk"
-          done
+          cp app/build/outputs/apk/release/app-release.apk "WatchClaude-${APP_VERSION}.apk"
           ls -la WatchClaude-*.apk
           sha256sum WatchClaude-*.apk > WatchClaude.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: WatchClaude-apk
           path: WatchClaude*.apk
-      - name: Publier les APK sur la branche apk
+      - name: Publier l'APK sur la branche apk
         run: |
-          mkdir out && cp WatchClaude.apk.sha256 out/
-          for ABI in armeabi-v7a arm64-v8a; do
-            split -b 90m -d "WatchClaude-${APP_VERSION}-${ABI}.apk" "out/WatchClaude-${ABI}.apk.part"
-          done
+          mkdir out && cp WatchClaude.apk.sha256 "WatchClaude-${APP_VERSION}.apk" out/
           cd out
           git init -q -b apk
           git config user.name "github-actions"
@@ -63,17 +57,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${APP_VERSION}"
+          APK="WatchClaude-${APP_VERSION}.apk"
           awk -v v="## ${APP_VERSION}" '$0==v{f=1;next} /^## /{if(f)exit} f' CHANGELOG.md > notes.md
-          {
-            echo
-            echo "**Quelle APK ?** \`adb shell getprop ro.product.cpu.abilist\` : si la liste commence par armeabi-v7a (Galaxy Watch Ultra 2), prends la 32 bits ; si elle commence par arm64-v8a, la 64 bits."
-            echo
-            echo "SHA-256 :"
-            sed 's/^\([0-9a-f]*\)  \(.*\)$/- `\2` : `\1`/' WatchClaude.apk.sha256
-          } >> notes.md
+          printf '\nSHA-256 : `%s`\n' "$(sha256sum "$APK" | cut -d' ' -f1)" >> notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" WatchClaude-${APP_VERSION}-*.apk --clobber
+            gh release upload "$TAG" "$APK" --clobber
             gh release edit "$TAG" --notes-file notes.md
           else
-            gh release create "$TAG" WatchClaude-${APP_VERSION}-*.apk --title "WatchClaude ${APP_VERSION}" --notes-file notes.md --target "$GITHUB_SHA"
+            gh release create "$TAG" "$APK" --title "WatchClaude ${APP_VERSION}" --notes-file notes.md --target "$GITHUB_SHA"
           fi

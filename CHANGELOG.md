@@ -1,5 +1,14 @@
 # Versions
 
+## 0.4
+- **Passage à l'API Anthropic** : plus de moteur web ni de claude.ai dans l'appli. Appli bien plus légère, réponses plus rapides, moins de batterie.
+- **Clé API** : saisie une fois (depuis l'ordinateur avec adb, ou au clavier de la montre), gardée chiffrée sur la montre (coffre Android). Jamais dans le dépôt.
+- **Choix du modèle** dans le menu : Opus 5.5 (par défaut), Sonnet 5.5, Haiku 5.5.
+- **Recherche web** intégrée (météo, actualité…), réponses courtes sans mise en forme, en français.
+- **Ouverture en mode assistant** : WatchClaude se déclare comme appli d'assistance ; ouverte ainsi (ou depuis le double appui d'une touche), la dictée démarre tout de suite. Réglable : menu > Écoute dès l'ouverture.
+- La conversation repart de zéro après 30 min sans question (ou menu > Nouvelle conversation).
+- Une seule APK (plus besoin de choisir 32 / 64 bits).
+
 ## 0.3
 - **Une APK par type de processeur**, deux fois plus légère : `armeabi-v7a` (32 bits, Galaxy Watch Ultra 2) et `arm64-v8a` (64 bits).
 - La mise à jour intégrée choisit toute seule l'APK qui correspond à la montre.
