@@ -41,7 +41,7 @@ final class ClaudeClient {
             {"claude-sonnet-5-5", "Sonnet 5.5"},
             {"claude-haiku-5-5", "Haiku 5.5"},
     };
-    static final String DEFAULT_MODEL = "claude-opus-5-5";
+    static final String DEFAULT_MODEL = "claude-haiku-5-5";   // choix de l'utilisateur : rapide et peu cher
 
     interface Listener {
         /** Texte de la réponse reçu jusqu'ici (appelé souvent, hors du fil principal). */

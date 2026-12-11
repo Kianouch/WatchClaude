@@ -8,7 +8,7 @@ WatchClaude est une appli Wear OS qui met Claude au poignet, sur la **Samsung Ga
 
 - Depuis la 0.4, l'appli parle directement à l'**API Anthropic** avec le SDK Java officiel, avec **ta clé API** (facturée à l'usage sur la Console Anthropic, séparément de l'abonnement claude.ai). Plus de moteur web : appli légère, réponses rapides, peu de batterie.
 - Réponses courtes en français, sans mise en forme, adaptées à l'écran rond. **Recherche web** intégrée pour la météo, l'actualité, etc.
-- **Modèle au choix** dans le menu : Opus 5.5 (par défaut), Sonnet 5.5, Haiku 5.5 (le moins cher).
+- **Modèle au choix** dans le menu : Haiku 5.5 (par défaut, le plus rapide et le moins cher), Sonnet 5.5, Opus 5.5.
 - La conversation est gardée tant que l'appli est ouverte ; elle repart de zéro après 30 min sans question.
 
 ## Utilisation
@@ -65,6 +65,9 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 - Numéro de version : `appVersion` dans `app/build.gradle` ; historique dans `CHANGELOG.md`.
 
 ## Historique des versions
+
+### 0.5
+- **Haiku 5.5 par défaut** : le modèle le plus rapide et le moins cher. Opus 5.5 et Sonnet 5.5 restent au choix dans le menu > Modèle (un choix déjà fait dans le menu est conservé).
 
 ### 0.4
 - **Passage à l'API Anthropic** : plus de moteur web ni de claude.ai dans l'appli. Appli bien plus légère, réponses plus rapides, moins de batterie.

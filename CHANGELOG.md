@@ -1,5 +1,8 @@
 # Versions
 
+## 0.5
+- **Haiku 5.5 par défaut** : le modèle le plus rapide et le moins cher. Opus 5.5 et Sonnet 5.5 restent au choix dans le menu > Modèle (un choix déjà fait dans le menu est conservé).
+
 ## 0.4
 - **Passage à l'API Anthropic** : plus de moteur web ni de claude.ai dans l'appli. Appli bien plus légère, réponses plus rapides, moins de batterie.
 - **Clé API** : saisie une fois (depuis l'ordinateur avec adb, ou au clavier de la montre), gardée chiffrée sur la montre (coffre Android). Jamais dans le dépôt.
