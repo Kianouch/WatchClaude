@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.util.Base64;
 
 import org.json.JSONException;
@@ -44,7 +45,13 @@ final class WebBackend {
 
         /** E-mail ou code de connexion placé dans la page (ou champ introuvable). */
         void onLoginFilled(String kind, boolean ok);
+
+        /** Étape de la connexion (reçu, rempli, envoyé, écran du code, erreur, captcha…). */
+        void onLoginStatus(String kind, String stage, String detail);
     }
+
+    /** Journal lu par install.ps1 (adb logcat -s WatchClaude). Jamais le code ni le cookie dedans. */
+    static final String TAG = "WatchClaude";
 
     static final String HOME_URL = "https://claude.ai/new";
     private static final String NATIVE_APP = "watchclaude";
@@ -192,9 +199,22 @@ final class WebBackend {
 
     /** Connexion depuis l'ordinateur : place l'e-mail (kind "email") ou le code (kind "code") et valide. */
     void loginFill(String kind, String text) {
-        JSONObject o = json("type", "login", "kind", kind, "text", text);
-        if (port != null) send(o);
-        else pendingLogin = o;
+        sendOrQueue(json("type", "login", "kind", kind, "text", text), kind);
+    }
+
+    /** Connexion par le cookie « sessionKey » copié depuis le navigateur de l'ordinateur. */
+    void setSessionCookie(String value) {
+        sendOrQueue(json("type", "cookie", "value", value), "cookie");
+    }
+
+    private void sendOrQueue(JSONObject o, String kind) {
+        if (port != null) {
+            send(o);
+            Log.i(TAG, "login " + kind + " sent_to_page");
+        } else {
+            pendingLogin = o;
+            Log.i(TAG, "login " + kind + " queued (page not loaded yet)");
+        }
     }
 
     /** Lien de connexion (reçu par mail) ouvert dans la page, s'il mène bien à claude.ai. */
@@ -269,8 +289,12 @@ final class WebBackend {
     private void handle(JSONObject msg) {
         switch (msg.optString("type")) {
             case "state": {
-                login = msg.optBoolean("login");
-                ready = msg.optBoolean("composer");
+                boolean newLogin = msg.optBoolean("login"), newReady = msg.optBoolean("composer");
+                if (newLogin != login || newReady != ready) {
+                    Log.i(TAG, "page login=" + newLogin + " ready=" + newReady);
+                }
+                login = newLogin;
+                ready = newReady;
                 Uri u = Uri.parse(msg.optString("href"));
                 String path = u.getPath() == null ? "" : u.getPath();
                 if ("https".equals(u.getScheme()) && isInternal(u) && path.startsWith("/chat/")) {
@@ -285,6 +309,12 @@ final class WebBackend {
             case "reply":
                 host.onReply(msg.optString("text"), msg.optBoolean("streaming"));
                 break;
+            case "login_status": {
+                String kind = msg.optString("kind"), stage = msg.optString("stage"), detail = msg.optString("detail");
+                Log.i(TAG, "login " + kind + " " + stage + (detail.isEmpty() ? "" : " : " + detail));
+                host.onLoginStatus(kind, stage, detail);
+                break;
+            }
             case "login":
                 host.onLoginFilled(msg.optString("kind"), msg.optBoolean("ok"));
                 break;

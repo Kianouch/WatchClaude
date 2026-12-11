@@ -9,4 +9,4 @@
   box-shadow: none !important;
   text-shadow: none !important;
 }
-img, video, picture, canvas, iframe[src*="youtube"] { display: none !important; }
+img, video, picture { display: none !important; }

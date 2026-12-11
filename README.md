@@ -54,8 +54,10 @@ Le script ([install.ps1](install.ps1)) :
 1. appaire la montre si besoin (`adb pair`) et s'y connecte (`adb connect`) ; il retient la dernière adresse, il suffit de redonner le port quand il change ;
 2. détecte le processeur de la montre et télécharge le bon APK de la dernière version ;
 3. l'installe (installation neuve ou mise à jour) et accorde micro et notifications ;
-4. te demande ton e-mail claude.ai et le place dans la page de connexion sur la montre ;
-5. te demande de coller le code reçu par mail (ou le lien du mail) et termine la connexion.
+4. te connecte à claude.ai, au choix :
+   - **cookie de ton navigateur** (le plus simple si tu es déjà connecté sur le PC) : dans Firefox, sur claude.ai, F12 > Stockage > Cookies > https://claude.ai > `sessionKey`, copie la valeur et colle-la dans le script (elle n'est ni affichée ni enregistrée) ;
+   - **e-mail + code** : ton e-mail est placé dans la page sur la montre, puis tu colles le code (ou le lien) reçu par mail ;
+5. affiche ce qui se passe sur la montre (mail envoyé, erreur de la page, vérification anti-robot, connecté).
 
 Aucune saisie sur la montre. adb absent ? Le script propose de télécharger les outils Android officiels.
 
@@ -63,6 +65,7 @@ Pour se reconnecter plus tard sans réinstaller, mêmes commandes à la main :
 ```
 adb shell am start -n net.kianouch.watchclaude/.MainActivity --es login_email "toi@exemple.fr"
 adb shell am start -n net.kianouch.watchclaude/.MainActivity --es login_code "123456"
+adb shell am start -n net.kianouch.watchclaude/.MainActivity --es login_cookie "sk-ant-sid01-..."
 ```
 
 ### À la main
@@ -94,6 +97,12 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 - Numéro de version : `appVersion` dans `app/build.gradle` ; historique dans `CHANGELOG.md`.
 
 ## Historique des versions
+
+### 0.13
+- **Connexion par le cookie du navigateur** : le script `install.ps1` propose de coller la valeur du cookie `sessionKey` de claude.ai copiée depuis Firefox (F12 > Stockage > Cookies). L'appli la pose dans son moteur et recharge claude.ai : connecté, sans mail ni code. Extra adb : `--es login_cookie`.
+- **Connexion par e-mail fiabilisée** : le bouton « Continuer avec l'e-mail » est bien visé (jamais « Continuer avec Google »), et la saisie passe par les événements que la page attend.
+- **Le script montre ce qui se passe sur la montre** : e-mail reçu par la page, rempli, envoyé, écran du code, message d'erreur de claude.ai, vérification anti-robot, connecté.
+- L'allègement ne touche plus jamais la connexion ni les vérifications anti-robot (Cloudflare, Google).
 
 ### 0.12
 - **Installation et connexion depuis l'ordinateur** : script Windows `install.ps1` (une ligne à coller dans PowerShell, voir « Installer sur la montre »). Il connecte la montre par ADB, télécharge et installe la bonne version, puis fait la connexion claude.ai : e-mail tapé sur l'ordinateur, code (ou lien) du mail collé sur l'ordinateur. Rien à taper sur la montre.

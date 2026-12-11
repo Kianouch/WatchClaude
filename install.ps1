@@ -154,44 +154,101 @@ Say "WatchClaude $($release.tag_name) installé." Green
 # ---------------------------------------------------------------- 4. connexion à claude.ai
 
 Step '4. Connexion à claude.ai'
-if (-not (YesNo 'Te connecter à claude.ai maintenant ?')) {
+
+function Send-ToApp($extra, $value) {
     Wake
-    Shell "am start -n $Activity" | Out-Null
-    Say 'Terminé. WatchClaude est ouvert sur la montre.' Green
-    return
+    Shell "am start -n $Activity --es $extra '$value'" | Out-Null
+}
+
+# Suit la connexion sur la montre (journal de l'appli) et affiche chaque étape.
+# Renvoie 'ok', 'code_screen', 'error', 'captcha' ou 'timeout'.
+function Watch-Login($seconds) {
+    $seen = 0
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 2
+        $lines = @((AdbRun logcat -d -s 'WatchClaude:I') -split "`r?`n" | Where-Object { $_ -match 'WatchClaude' })
+        for ($k = $seen; $k -lt $lines.Count; $k++) {
+            $msg = ($lines[$k] -replace '^.*?WatchClaude\s*:\s*', '')
+            Say "   montre : $msg" DarkGray
+            if ($msg -match 'page login=false ready=true|logged_in') { return 'ok' }
+            if ($msg -match ' code_screen') { return 'code_screen' }
+            if ($msg -match ' (error|no_field|no_button) ') { return 'error' }
+            if ($msg -match ' captcha') { return 'captcha' }
+        }
+        $seen = $lines.Count
+    }
+    return 'timeout'
+}
+
+function Read-Secret($question) {
+    $sec = Read-Host $question -AsSecureString
+    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr).Trim() }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
 }
 
 Wake
 Shell "am start -n $Activity" | Out-Null
 Say 'Chargement de claude.ai sur la montre…'
-Start-Sleep -Seconds 8
+Start-Sleep -Seconds 6
 
-$email = Ask 'Ton adresse e-mail claude.ai'
-if (-not $email) { Fail 'Adresse e-mail vide.' }
-Wake
-Shell "am start -n $Activity --es login_email '$email'" | Out-Null
-Say "E-mail envoyé à la page de connexion. claude.ai t'envoie un mail." Green
+Write-Host ''
+Say 'Deux façons de se connecter :'
+Say '  1. Cookie de ton navigateur (le plus simple si tu es déjà connecté à claude.ai sur ce PC)'
+Say '  2. E-mail + code reçu par mail'
+Say '  0. Passer'
+$choice = Ask 'Ton choix' '1'
+$done = $false
 
-while ($true) {
-    Write-Host ''
-    $value = Ask 'Colle le code reçu par mail (ou le lien de connexion du mail ; "e" pour renvoyer l''e-mail, "q" pour quitter)'
-    if (-not $value -or $value -eq 'q') { break }
-    Wake
-    if ($value -eq 'e') {
-        Shell "am start -n $Activity --es login_email '$email'" | Out-Null
-        Say 'E-mail renvoyé.'
-        continue
+if ($choice -eq '1') {
+    Say "Dans Firefox, sur claude.ai : F12 > onglet Stockage > Cookies > https://claude.ai > ligne « sessionKey » : double-clique sur la valeur et copie-la."
+    Say "(Chrome/Edge : F12 > Application > Cookies.) La valeur commence par sk-ant-sid. Elle ne sera ni affichée ni enregistrée."
+    while (-not $done) {
+        $cookie = Read-Secret 'Colle la valeur de sessionKey (rien = annuler)'
+        if (-not $cookie) { break }
+        if ($cookie -notmatch '^sk-ant-') { Say "Ça ne ressemble pas à un sessionKey (sk-ant-…). J'essaie quand même." Yellow }
+        if ($cookie -notmatch '^[A-Za-z0-9_\-]+$') { Say 'La valeur contient des caractères inattendus (espace, guillemet…). Recopie-la.' Yellow; continue }
+        AdbRun logcat -c | Out-Null
+        Send-ToApp 'login_cookie' $cookie
+        $cookie = $null
+        $r = Watch-Login 40
+        if ($r -eq 'ok') { $done = $true; Say 'Connecté à claude.ai sur la montre !' Green }
+        else { Say "Pas de connexion ($r). Vérifie la valeur copiée, ou choisis l'e-mail ensuite." Yellow; if (-not (YesNo 'Réessayer avec un autre cookie ?')) { break } }
     }
-    if ($value -match '^https://') {
-        Shell "am start -n $Activity --es login_url '$value'" | Out-Null
-        Say 'Lien ouvert sur la montre.' Green
-    } else {
-        $code = ($value -replace '\s', '')
-        Shell "am start -n $Activity --es login_code '$code'" | Out-Null
-        Say 'Code envoyé.' Green
+    if (-not $done) { $choice = if (YesNo "Essayer l'e-mail + code ?") { '2' } else { '0' } }
+}
+
+if ($choice -eq '2' -and -not $done) {
+    $email = Ask 'Ton adresse e-mail claude.ai'
+    if ($email) {
+        AdbRun logcat -c | Out-Null
+        Send-ToApp 'login_email' $email
+        $r = Watch-Login 40
+        switch ($r) {
+            'code_screen' { Say "claude.ai a envoyé le mail. Regarde ta boîte (et les indésirables)." Green }
+            'captcha'     { Say "claude.ai affiche une vérification anti-robot sur la montre : touche-la sur la montre, puis reviens ici." Yellow }
+            'error'       { Say "claude.ai a refusé (voir le message ci-dessus)." Yellow }
+            'ok'          { $done = $true }
+            default       { Say "Pas de confirmation de la page. Le mail est peut-être parti quand même ; regarde ta boîte." Yellow }
+        }
+        while (-not $done) {
+            Write-Host ''
+            $value = Ask 'Colle le code reçu (ou le lien du mail ; "e" pour renvoyer l''e-mail, "q" pour quitter)'
+            if (-not $value -or $value -eq 'q') { break }
+            AdbRun logcat -c | Out-Null
+            if ($value -eq 'e') { Send-ToApp 'login_email' $email; Watch-Login 40 | Out-Null; continue }
+            if ($value -match '^https://') { Send-ToApp 'login_url' $value }
+            else { Send-ToApp 'login_code' ($value -replace '\s', '') }
+            if ((Watch-Login 40) -eq 'ok') { $done = $true; Say 'Connecté à claude.ai sur la montre !' Green }
+            else { Say "Pas encore connecté. Regarde l'écran de la montre." Yellow }
+        }
     }
-    if (YesNo 'Sur la montre, la conversation claude.ai est-elle affichée (connexion réussie) ?') { break }
 }
 
 Write-Host ''
-Say "C'est prêt. Sur la montre : touche le micro (ou appuie sur la touche choisie) et parle." Green
+if ($done) {
+    Say "C'est prêt. Sur la montre : touche le micro (ou appuie sur la touche choisie) et parle." Green
+} else {
+    Say 'Installation terminée. Pour te connecter plus tard : relance ce script (il ne réinstalle pas si la version est à jour).'
+}

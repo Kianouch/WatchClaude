@@ -92,6 +92,7 @@ public class MainActivity extends Activity {
     static final String EXTRA_LOGIN_EMAIL = "login_email";
     static final String EXTRA_LOGIN_CODE = "login_code";
     static final String EXTRA_LOGIN_URL = "login_url";
+    static final String EXTRA_LOGIN_COOKIE = "login_cookie";
 
     /** Écran en cours, pour l'avis de mise à jour en arrière-plan (voir Updater). */
     static volatile MainActivity current;
@@ -169,7 +170,8 @@ public class MainActivity extends Activity {
             // (Sauf ouverture depuis l'ordinateur : clé API, e-mail ou code de connexion.)
             Intent in = getIntent();
             boolean fromComputer = in != null && (in.hasExtra(EXTRA_API_KEY)
-                    || in.hasExtra(EXTRA_LOGIN_EMAIL) || in.hasExtra(EXTRA_LOGIN_CODE) || in.hasExtra(EXTRA_LOGIN_URL));
+                    || in.hasExtra(EXTRA_LOGIN_EMAIL) || in.hasExtra(EXTRA_LOGIN_CODE) || in.hasExtra(EXTRA_LOGIN_URL)
+                    || in.hasExtra(EXTRA_LOGIN_COOKIE));
             if (fromComputer || !maybeOfferDefaultAssistant()) handleIntent(in);
         }
     }
@@ -208,6 +210,17 @@ public class MainActivity extends Activity {
             showFullView(true);
             if (web.openClaudeLink(link.trim())) setStatus("Ouverture du lien de connexion…");
             else toast("Ce lien ne mène pas à claude.ai");
+            return;
+        }
+        String cookie = intent.getStringExtra(EXTRA_LOGIN_COOKIE);
+        if (cookie != null && !cookie.trim().isEmpty()) {
+            intent.removeExtra(EXTRA_LOGIN_COOKIE);
+            if (!webMode()) prefs.edit().putString(PREF_BACKEND, "web").apply();
+            startWeb();
+            fullViewForLogin = true;
+            showFullView(true);
+            web.setSessionCookie(cookie.trim());
+            setStatus("Connexion avec le cookie…");
             return;
         }
         String email = intent.getStringExtra(EXTRA_LOGIN_EMAIL);
@@ -434,6 +447,17 @@ public class MainActivity extends Activity {
             if (!ok) toast("Champ de connexion introuvable : utilise le bouton ⌨");
             else if ("code".equals(kind)) toast("Code envoyé");
             else toast("E-mail envoyé : le code arrive dans ta boîte mail");
+        }
+
+        @Override
+        public void onLoginStatus(String kind, String stage, String detail) {
+            switch (stage) {
+                case "code_screen": setStatus("Code envoyé par mail"); break;
+                case "captcha": setStatus("Vérification anti-robot sur la page"); break;
+                case "error": setStatus(detail); break;
+                case "set": setStatus("Cookie posé, chargement…"); break;
+                default: break;
+            }
         }
 
         @Override

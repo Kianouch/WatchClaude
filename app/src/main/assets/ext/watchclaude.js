@@ -5,6 +5,8 @@
   "use strict";
   const port = browser.runtime.connectNative("watchclaude");
   const post = (m) => { try { port.postMessage(m); } catch (e) { /* appli fermée */ } };
+  // L'état réel de la connexion est renvoyé à l'appli (journal lu par install.ps1).
+  const status = (kind, stage, detail) => post({ type: "login_status", kind, stage, detail: detail || "" });
 
   // --- 0. Vue complète lisible sur la montre ---
   // L'écran rond fait environ 225 px CSS de large : on met la page en page sur 320 px,
@@ -173,6 +175,16 @@
       sendLast();
     } else if (msg.type === "type") {
       typeIntoPage(String(msg.text || ""), !!msg.submit);
+    } else if (msg.type === "cookie") {
+      status("cookie", "received", location.pathname);
+      browser.runtime.sendMessage({ type: "setSessionCookie", value: msg.value }).then((r) => {
+        if (r && r.ok) {
+          status("cookie", "set", "");
+          location.href = "https://claude.ai/new";
+        } else {
+          status("cookie", "error", (r && r.error) || "cookie refusé");
+        }
+      }, (e) => status("cookie", "error", String(e)));
     } else if (msg.type === "login") {
       loginFill(String(msg.text || "").trim(), msg.kind === "code" ? "code" : "email");
     } else if (msg.type === "voice") {
@@ -231,8 +243,9 @@
     const btn = (form && Array.from(form.querySelectorAll('button[type="submit"], button:not([type])')).find(ok))
         || Array.from(document.querySelectorAll("button")).find((b) =>
             ok(b) && /continu|suivant|next|verify|vérif|valider|connexion|log ?in|sign ?in/i.test(b.innerText || ""));
-    if (btn) btn.click();
-    else if (form && form.requestSubmit) form.requestSubmit();
+    if (btn) { btn.click(); return "bouton « " + (btn.innerText || "").trim().slice(0, 40) + " »"; }
+    if (form && form.requestSubmit) { form.requestSubmit(); return "formulaire"; }
+    return "";
   }
 
   function setValue(el, text) {
@@ -264,15 +277,38 @@
     return one ? [one] : [];
   }
 
+
+  function pageError() {
+    const els = Array.from(document.querySelectorAll('[role="alert"], [aria-live="assertive"], [aria-invalid="true"] ~ *, [class*="error" i], [id*="error" i]'));
+    const t = els.filter(visible).map((e) => (e.innerText || "").trim()).filter((x) => x && x.length < 300);
+    return t.join(" | ");
+  }
+
+  function captcha() {
+    const f = Array.from(document.querySelectorAll("iframe")).find((i) =>
+        /challenges\.cloudflare\.com|turnstile|recaptcha|hcaptcha|arkoselabs/i.test(i.src || ""));
+    return f ? (visible(f) ? "visible" : "invisible") : "";
+  }
+
+  function codeScreen() {
+    if (emailField()) return false;
+    return codeFields().length > 0 || /code|vérifi|verif|e-mail envoyé|email sent|check your email|consulte/i.test(document.body.innerText || "");
+  }
+
   let loginJob = null;
   function loginFill(text, kind) {
     if (loginJob) clearInterval(loginJob);
+    status(kind, "received", location.pathname);
     let tries = 0;
     loginJob = setInterval(() => {
       tries++;
       const fields = kind === "email" ? (emailField() ? [emailField()] : []) : codeFields();
       if (fields.length === 0) {
-        if (tries > 60) { clearInterval(loginJob); loginJob = null; post({ type: "login", kind, ok: false }); }
+        if (tries > 60) {
+          clearInterval(loginJob); loginJob = null;
+          post({ type: "login", kind, ok: false });
+          status(kind, "no_field", location.pathname + " — " + (document.body.innerText || "").slice(0, 200).replace(/\s+/g, " "));
+        }
         return;
       }
       clearInterval(loginJob);
@@ -283,8 +319,31 @@
       } else {
         setValue(fields[0], text);
       }
-      setTimeout(() => clickSubmit(fields[fields.length - 1]), 400);
+      status(kind, "filled", fields.length > 1 ? fields.length + " cases" : (fields[0].value === text ? "ok" : "valeur=" + fields[0].value));
       post({ type: "login", kind, ok: true });
+      setTimeout(() => {
+        const b = clickSubmit(fields[fields.length - 1]);
+        status(kind, b ? "submitted" : "no_button", b);
+        // Puis on regarde ce que fait la page.
+        let checks = 0;
+        const watch = setInterval(() => {
+          checks++;
+          const err = pageError();
+          const cap = captcha();
+          if (kind === "email" && codeScreen()) {
+            clearInterval(watch); status(kind, "code_screen", (document.body.innerText || "").slice(0, 160).replace(/\s+/g, " "));
+          } else if (kind === "code" && !isLogin() && composer()) {
+            clearInterval(watch); status(kind, "logged_in", location.pathname);
+          } else if (err) {
+            clearInterval(watch); status(kind, "error", err);
+          } else if (cap === "visible") {
+            clearInterval(watch); status(kind, "captcha", "vérification visible sur la montre");
+          } else if (checks >= 20) {
+            clearInterval(watch);
+            status(kind, "timeout", (cap ? "captcha " + cap + " — " : "") + location.pathname + " — " + (document.body.innerText || "").slice(0, 200).replace(/\s+/g, " "));
+          }
+        }, 1000);
+      }, 500);
     }, 500);
   }
 
