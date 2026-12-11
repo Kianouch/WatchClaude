@@ -3,6 +3,7 @@ package net.kianouch.watchclaude;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.role.RoleManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,6 +14,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.text.InputType;
 import android.util.TypedValue;
@@ -75,6 +77,8 @@ public class MainActivity extends Activity {
     private static final int REQ_SPEECH = 1;
     private static final int REQ_PERMS = 2;
     private static final int REQ_MIC = 3;
+    private static final int REQ_ROLE = 4;
+    private static final String PREF_ASSIST_NEVER = "assistant_never_ask";
 
     /** Écran en cours, pour l'avis de mise à jour en arrière-plan (voir Updater). */
     static volatile MainActivity current;
@@ -124,7 +128,10 @@ public class MainActivity extends Activity {
         if (getIntent().getBooleanExtra(Updater.EXTRA_OFFER, false)) updater.check(true);
         else updater.checkDaily(prefs);
 
-        if (savedInstanceState == null) handleIntent(getIntent());
+        if (savedInstanceState == null) {
+            // Au démarrage : proposer de devenir l'assistant par défaut (sinon, écoute directe).
+            if (!maybeOfferDefaultAssistant()) handleIntent(getIntent());
+        }
     }
 
     void offerUpdateNow() {
@@ -449,6 +456,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == REQ_ROLE) {
+            if (isDefaultAssistant()) toast("WatchClaude est ton assistant par défaut");
+            else openAssistantSettings();
+            return;
+        }
         if (code != REQ_SPEECH || result != RESULT_OK || data == null) return;
         ArrayList<String> heard = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
         if (heard != null && !heard.isEmpty() && !heard.get(0).trim().isEmpty()) ask(heard.get(0).trim());
@@ -560,6 +572,71 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------------------ assistant par défaut
+
+    private RoleManager roles() {
+        return getSystemService(RoleManager.class);
+    }
+
+    private boolean isDefaultAssistant() {
+        try {
+            RoleManager rm = roles();
+            return rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)
+                    && rm.isRoleHeld(RoleManager.ROLE_ASSISTANT);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Au démarrage, tant que WatchClaude n'est pas l'assistant : on propose. true si la question est posée. */
+    private boolean maybeOfferDefaultAssistant() {
+        if (isDefaultAssistant() || prefs.getBoolean(PREF_ASSIST_NEVER, false)) return false;
+        new AlertDialog.Builder(this)
+                .setTitle("Assistant par défaut ?")
+                .setMessage("Faire de WatchClaude l'assistant vocal de la montre, à la place de Gemini ou Bixby ?")
+                .setPositiveButton("Oui", (d, w) -> becomeDefaultAssistant())
+                .setNegativeButton("Plus tard", null)
+                .setNeutralButton("Ne plus demander", (d, w) -> {
+                    prefs.edit().putBoolean(PREF_ASSIST_NEVER, true).apply();
+                    toast("C'est noté. Menu ⋯ > Assistant par défaut, si tu changes d'avis.");
+                })
+                .show();
+        return true;
+    }
+
+    /** Demande à Android le rôle d'assistant ; s'il refuse ou ne sait pas, on ouvre le réglage. */
+    private void becomeDefaultAssistant() {
+        try {
+            RoleManager rm = roles();
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), REQ_ROLE);
+                return;
+            }
+        } catch (Exception ignored) {
+            // Rôle non demandable sur cette montre : réglage manuel.
+        }
+        openAssistantSettings();
+    }
+
+    /** Écran des applis par défaut / de l'assistant, selon ce que la montre propose. */
+    private void openAssistantSettings() {
+        String[] actions = {
+                Settings.ACTION_VOICE_INPUT_SETTINGS,
+                Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
+                Settings.ACTION_SETTINGS
+        };
+        for (String a : actions) {
+            try {
+                startActivity(new Intent(a));
+                toast("Choisis WatchClaude comme assistant (appli d'assistance)");
+                return;
+            } catch (ActivityNotFoundException ignored) {
+                // Écran absent sur cette montre : on essaie le suivant.
+            }
+        }
+        toast("Réglage introuvable sur cette montre");
+    }
+
     // ------------------------------------------------------------------ menu
 
     private List<String> prompts() {
@@ -583,7 +660,8 @@ public class MainActivity extends Activity {
                 "🎙 Écoute dès l'ouverture : " + (auto ? "oui" : "non"),
                 "🔠 Texte : " + TEXT_SIZE_NAMES[size],
                 "🔑 Clé API : " + keys.hint(),
-                "⬇ Mises à jour (version " + Updater.installedVersion(this) + ")"
+                "⬇ Mises à jour (version " + Updater.installedVersion(this) + ")",
+                "🤖 Assistant par défaut : " + (isDefaultAssistant() ? "oui" : "non")
         };
         new AlertDialog.Builder(this)
                 .setItems(items, (d, which) -> {
@@ -607,6 +685,10 @@ public class MainActivity extends Activity {
                             break;
                         case 6: editApiKey(); break;
                         case 7: updater.check(true); break;
+                        case 8:
+                            if (isDefaultAssistant()) openAssistantSettings();
+                            else becomeDefaultAssistant();
+                            break;
                         default: break;
                     }
                 })

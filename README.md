@@ -17,7 +17,7 @@ WatchClaude est une appli Wear OS qui met Claude au poignet, sur la **Samsung Ga
 |---|---|
 | 🎙️ Micro (orange, au centre) | WatchClaude t'écoute (texte en direct, envoi quand tu te tais ; toucher = envoyer tout de suite) ; pendant une réponse : stop ; pendant la lecture : se taire |
 | ⌨️ Clavier (à gauche) | Écrire la question |
-| ⋯ Menu (à droite) | Nouvelle conversation, questions rapides, modèle, lecture à voix haute, écoute dès l'ouverture, taille du texte, clé API, mises à jour |
+| ⋯ Menu (à droite) | Nouvelle conversation, questions rapides, modèle, lecture à voix haute, écoute dès l'ouverture, taille du texte, clé API, mises à jour, assistant par défaut |
 
 La réponse s'affiche pendant que Claude l'écrit, puis la montre vibre et la lit à voix haute (désactivable). Fais défiler au doigt.
 
@@ -34,6 +34,7 @@ La réponse s'affiche pendant que Claude l'écrit, puis la montre vibre et la li
 ## Ouvrir WatchClaude comme un assistant
 
 - **Double appui sur la touche Accueil** (le plus fiable) : Paramètres > Fonctions avancées (ou Boutons et gestes) > Double appui > Ouvrir une appli > WatchClaude. La dictée démarre dès l'ouverture.
+- **Au démarrage** (ou menu ⋯ > Assistant par défaut), WatchClaude propose de devenir l'assistant de la montre : il le demande à Android ou ouvre le bon réglage.
 - **Appui long** : sur les Galaxy Watch, Samsung ne propose que Bixby ou Gemini (Google Assistant) ; une appli tierce n'y figure normalement pas. WatchClaude se déclare quand même comme appli d'assistance (`ASSIST`, `VOICE_COMMAND`) : si la montre propose un choix d'« appli d'assistance numérique » (Paramètres > Applis > Choisir les applis par défaut), il y apparaîtra.
 - **« OK Claude »** : pas possible pour une appli tierce. La détection du mot d'activation est réservée aux assistants intégrés au système (accès au micro basse consommation), et une écoute permanente par l'appli viderait la batterie et serait coupée par Wear OS.
 
@@ -65,6 +66,10 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 - Numéro de version : `appVersion` dans `app/build.gradle` ; historique dans `CHANGELOG.md`.
 
 ## Historique des versions
+
+### 0.8
+- **Assistant par défaut** : au démarrage, tant que WatchClaude n'est pas l'assistant de la montre, il propose de le devenir (Oui / Plus tard / Ne plus demander). « Oui » demande le rôle à Android, ou ouvre le réglage des applis par défaut si la montre ne permet pas la demande directe.
+- Même réglage dans le menu ⋯ > Assistant par défaut.
 
 ### 0.7
 - **Vrai assistant vocal** : plus de grand écran Google pour la dictée. WatchClaude écoute lui-même : « Je t'écoute… », ta phrase s'affiche en direct sur l'écran rond, le bouton micro bat au rythme de ta voix, et la question part toute seule quand tu te tais (ou touche le micro pour l'envoyer tout de suite).

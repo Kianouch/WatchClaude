@@ -1,5 +1,9 @@
 # Versions
 
+## 0.8
+- **Assistant par défaut** : au démarrage, tant que WatchClaude n'est pas l'assistant de la montre, il propose de le devenir (Oui / Plus tard / Ne plus demander). « Oui » demande le rôle à Android, ou ouvre le réglage des applis par défaut si la montre ne permet pas la demande directe.
+- Même réglage dans le menu ⋯ > Assistant par défaut.
+
 ## 0.7
 - **Vrai assistant vocal** : plus de grand écran Google pour la dictée. WatchClaude écoute lui-même : « Je t'écoute… », ta phrase s'affiche en direct sur l'écran rond, le bouton micro bat au rythme de ta voix, et la question part toute seule quand tu te tais (ou touche le micro pour l'envoyer tout de suite).
 - **Réponses lues à voix haute** par défaut (voix française de la montre) ; désactivable dans le menu > Lecture à voix haute.
