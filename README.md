@@ -28,14 +28,14 @@ Pourquoi pas simplement le navigateur de la montre ? claude.ai n'y est pas utili
 
 Wear OS n'installe pas une APK téléchargée depuis la montre : il faut l'envoyer une fois depuis un ordinateur (ou un téléphone), par le **débogage sans fil**. Ensuite, les mises à jour se font depuis l'appli.
 
-1. Télécharge `WatchClaude-X.Y.apk` depuis les [releases](https://github.com/Kianouch/WatchClaude/releases).
+1. Télécharge l'APK depuis les [releases](https://github.com/Kianouch/WatchClaude/releases) : `WatchClaude-X.Y-armeabi-v7a.apk` (32 bits) pour la Galaxy Watch Ultra 2, `WatchClaude-X.Y-arm64-v8a.apk` (64 bits) pour une montre en 64 bits. Pour savoir : `adb shell getprop ro.product.cpu.abilist`, le premier de la liste l'emporte.
 2. Sur la montre : **Paramètres > À propos de la montre > Informations sur le logiciel**, touche 5 fois **Version du logiciel** : les « Options de développement » apparaissent.
 3. **Paramètres > Options de développement** : active **Débogage ADB** puis **Débogage sans fil** (montre et ordinateur sur le même Wi-Fi). Touche **Associer un nouvel appareil** : la montre affiche une adresse `IP:port` et un code.
 4. Sur l'ordinateur, avec les [outils ADB](https://developer.android.com/tools/releases/platform-tools) :
    ```
    adb pair IP:PORT_ASSOCIATION        (saisir le code affiché)
    adb connect IP:PORT_DEBOGAGE        (l'adresse affichée sur l'écran « Débogage sans fil »)
-   adb install WatchClaude-X.Y.apk
+   adb install WatchClaude-X.Y-armeabi-v7a.apk
    ```
    Sans ordinateur : une appli Android comme « Bugjaeger » ou « Easy Fire Tools » sur le téléphone fait la même chose.
 5. Ouvre **WatchClaude** dans la liste des applis de la montre. La première fois : **Continuer avec l'e-mail**, puis saisis le code reçu par e-mail (la connexion Google est souvent bloquée dans les applis).
@@ -56,6 +56,6 @@ Sans eux, la compilation s'arrête avec « Secret KEYSTORE_BASE64 manquant ». W
 
 ## Limites connues
 
-- Le moteur web embarqué alourdit l'appli (près de 200 Mo, car l'APK contient les versions 32 et 64 bits) et consomme plus de batterie qu'une appli de montre classique : l'écran ne reste allumé que pendant l'attente d'une réponse.
+- Le moteur web embarqué alourdit l'appli (environ 90 Mo) et consomme plus de batterie qu'une appli de montre classique : l'écran ne reste allumé que pendant l'attente d'une réponse.
 - L'appli lit la page de claude.ai : si Anthropic change sa page, l'envoi ou la lecture de la réponse peut casser. En secours, la question passe par une nouvelle conversation (`claude.ai/new?q=…`), et **Menu > Voir claude.ai** montre toujours la vraie page.
 - Le **mode vocal** de claude.ai sur la montre est un essai : il dépend du micro et du haut-parleur de la montre dans le moteur web.

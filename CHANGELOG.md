@@ -1,5 +1,9 @@
 # Versions
 
+## 0.3
+- **Une APK par type de processeur**, deux fois plus légère : `armeabi-v7a` (32 bits, Galaxy Watch Ultra 2) et `arm64-v8a` (64 bits).
+- La mise à jour intégrée choisit toute seule l'APK qui correspond à la montre.
+
 ## 0.2
 - **S'installe enfin sur la Galaxy Watch Ultra 2** : l'APK contient aussi la version 32 bits (armeabi-v7a) du moteur, celle qu'utilise la montre. La 0.1 était refusée avec « INSTALL_FAILED_NO_MATCHING_ABIS ».
 

@@ -291,18 +291,38 @@ final class Updater {
         }
     }
 
+    /**
+     * APK qui correspond au processeur de la montre : les releases en ont une par type
+     * (…-armeabi-v7a.apk, …-arm64-v8a.apk). On suit l'ordre de préférence d'Android ;
+     * à défaut, une APK universelle (sans type dans le nom, comme la 0.2).
+     */
     private static String findApk(JSONArray assets) {
         if (assets == null) return null;
+        String universal = null;
+        String best = null;
+        int bestRank = Integer.MAX_VALUE;
+        String[] abis = Build.SUPPORTED_ABIS;
         for (int i = 0; i < assets.length(); i++) {
             JSONObject a = assets.optJSONObject(i);
             if (a == null) continue;
+            String name = a.optString("name");
             String url = a.optString("browser_download_url");
-            if (a.optString("name").endsWith(".apk")
-                    && url.startsWith("https://github.com/" + REPO + "/releases/download/")) {
-                return url;
+            if (!name.endsWith(".apk") || !url.startsWith("https://github.com/" + REPO + "/releases/download/")) {
+                continue;
             }
+            boolean typed = false;
+            for (int r = 0; r < abis.length; r++) {
+                if (name.endsWith("-" + abis[r] + ".apk")) {
+                    typed = true;
+                    if (r < bestRank) {
+                        bestRank = r;
+                        best = url;
+                    }
+                }
+            }
+            if (!typed && !name.matches(".*-(armeabi-v7a|arm64-v8a|x86|x86_64)\\.apk")) universal = url;
         }
-        return null;
+        return best != null ? best : universal;
     }
 
     private static HttpsURLConnection open(String url) throws Exception {
