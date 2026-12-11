@@ -39,8 +39,8 @@ Ajoutée au début de chaque nouvelle conversation (menu ⋯ > Mémoire pour tou
 - **Mémoire de la montre** : dis « Retiens que… », « Mémorise… », « Souviens-toi que… » ou « N'oublie pas que… ». C'est noté tout de suite sur la montre, sans appel à l'API. Chaque élément est visible et effaçable dans le menu (ou tout effacer).
 - **Mémoire importée** (facultative) : un fichier texte privé (profil, préférences, mémoire) que la montre lit à une adresse configurée depuis l'ordinateur. Elle vérifie à l'ouverture de l'appli, **au plus une fois par heure**, et ne télécharge que si le fichier a changé (`ETag` / `If-None-Match`) : pas de tâche de fond, rien sur la batterie.
 
-  ⚠️ Ce dépôt est **public** : n'y mets jamais de données personnelles. Mets le fichier dans un dépôt **privé**, par exemple `Kianouch/WatchClaude-memory`, fichier `memoire.md` à la racine, lu via l'API GitHub avec un jeton *fine-grained* en lecture seule limité à ce dépôt (Contents : Read-only). Adresse :
-  `https://api.github.com/repos/Kianouch/WatchClaude-memory/contents/memoire.md`
+  ⚠️ Ce dépôt est **public** : n'y mets jamais de données personnelles. Mets le fichier dans un dépôt **privé**, par exemple `Kianouch/WatchClaude-memoire-prive`, fichier `memoire.md` à la racine, lu via l'API GitHub avec un jeton *fine-grained* en lecture seule limité à ce dépôt (Contents : Read-only). Adresse :
+  `https://api.github.com/repos/Kianouch/WatchClaude-memoire-prive/contents/memoire.md`
 
   Format : texte ou Markdown libre en français, 40 000 caractères au plus (le reste est ignoré), par exemple des sections « Profil », « Préférences », « À retenir ». Pas d'instructions techniques : c'est ce que Claude saura de toi.
 

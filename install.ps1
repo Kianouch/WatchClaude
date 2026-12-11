@@ -205,7 +205,7 @@ Step '5. Mémoire importée (facultatif)'
 Say "La montre peut lire un fichier de mémoire/profil privé (ex. memoire.md dans un dépôt GitHub PRIVÉ),"
 Say "vérifié au plus une fois par heure, et téléchargé seulement s'il a changé."
 if (YesNo 'Configurer la mémoire importée ?' $false) {
-    $defaultUrl = 'https://api.github.com/repos/Kianouch/WatchClaude-memory/contents/memoire.md'
+    $defaultUrl = 'https://api.github.com/repos/Kianouch/WatchClaude-memoire-prive/contents/memoire.md'
     $url = Ask 'Adresse du fichier' $defaultUrl
     Say 'Jeton GitHub « fine-grained » en lecture seule sur ce dépôt (github.com > Settings > Developer settings >'
     Say 'Fine-grained tokens > accès au seul dépôt de mémoire, permission Contents : Read-only).'
