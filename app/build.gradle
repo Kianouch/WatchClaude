@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 
 // Numéro de version : à changer ici seulement (0.1, 0.2, 0.3…).
 // Le code interne Android en est déduit : 0.3 -> 3, 1.2 -> 102.
-def appVersion = '0.8'
+def appVersion = '0.9'
 def (vMajor, vMinor) = appVersion.tokenize('.').collect { it as int }
 
 android {
@@ -16,6 +16,19 @@ android {
         targetSdk 35
         versionCode vMajor * 100 + vMinor
         versionName appVersion
+    }
+
+    // Une APK par type de processeur (deux fois plus légère qu'une APK universelle) :
+    // - armeabi-v7a (32 bits) : Galaxy Watch Ultra 2 et les autres Galaxy Watch actuelles ;
+    // - arm64-v8a (64 bits) : montres Wear OS en 64 bits.
+    // La mise à jour intégrée choisit toute seule celle qui correspond à la montre.
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'armeabi-v7a', 'arm64-v8a'
+            universalApk false
+        }
     }
 
     // La clé de signature n'est PAS dans le dépôt : la compilation GitHub la reçoit
@@ -37,6 +50,7 @@ android {
     }
 
     packaging {
+        jniLibs { useLegacyPackaging true }
         // Fichiers en double dans les bibliothèques Java (SDK Anthropic, Jackson, Kotlin, OkHttp).
         resources {
             excludes += ['META-INF/versions/**', 'META-INF/DEPENDENCIES', 'META-INF/INDEX.LIST',
@@ -55,4 +69,6 @@ dependencies {
     // SDK Java officiel d'Anthropic (API Messages). La clé API n'est jamais dans le code :
     // elle est saisie sur la montre et y reste, chiffrée.
     implementation 'com.anthropic:anthropic-java:3.21.0'
+    // Mode claude.ai (par défaut) : moteur Firefox embarqué, avec ton compte claude.ai.
+    implementation 'org.mozilla.geckoview:geckoview:+'
 }

@@ -6,10 +6,12 @@ WatchClaude est une appli Wear OS qui met Claude au poignet, sur la **Samsung Ga
 
 ## Comment ça marche
 
-- Depuis la 0.4, l'appli parle directement à l'**API Anthropic** avec le SDK Java officiel, avec **ta clé API** (facturée à l'usage sur la Console Anthropic, séparément de l'abonnement claude.ai). Plus de moteur web : appli légère, réponses rapides, peu de batterie.
-- Réponses courtes en français, sans mise en forme, adaptées à l'écran rond. **Recherche web** intégrée pour la météo, l'actualité, etc.
-- **Modèle au choix** dans le menu : Haiku 5.5 (par défaut, le plus rapide et le moins cher), Sonnet 5.5, Opus 5.5.
-- La conversation est gardée tant que l'appli est ouverte ; elle repart de zéro après 30 min sans question.
+Deux modes, au choix dans le menu ⋯ > Mode :
+
+- **claude.ai (par défaut)** : ton compte claude.ai, donc ta mémoire, ton historique, tes projets et tes connecteurs. L'appli embarque le moteur Firefox (GeckoView), y ouvre claude.ai (page cachée sous l'interface ronde), et un petit module interne limité à claude.ai tape la question et renvoie la réponse. Première fois : menu > Voir claude.ai, « Continuer avec l'e-mail », puis le code reçu.
+- **API** : l'API Anthropic avec ta clé (facturée à l'usage), sans moteur web : plus rapide et plus léger, mais sans la mémoire ni les connecteurs de ton compte. Modèle au choix : Haiku 5.5 (par défaut), Sonnet 5.5, Opus 5.5. Recherche web intégrée.
+
+Dans les deux cas : réponses courtes en français, écoute dans l'appli (texte en direct), réponse lue à voix haute, vibration à la fin.
 
 ## Utilisation
 
@@ -21,7 +23,7 @@ WatchClaude est une appli Wear OS qui met Claude au poignet, sur la **Samsung Ga
 
 La réponse s'affiche pendant que Claude l'écrit, puis la montre vibre et la lit à voix haute (désactivable). Fais défiler au doigt.
 
-## Clé API
+## Clé API (mode API seulement)
 
 1. Crée une clé sur la [Console Anthropic](https://console.anthropic.com/settings/keys).
 2. Le plus simple, depuis l'ordinateur relié en débogage sans fil (voir plus bas) :
@@ -40,16 +42,16 @@ La réponse s'affiche pendant que Claude l'écrit, puis la montre vibre et la li
 
 ## Installer sur la montre
 
-1. Télécharge `WatchClaude-X.Y.apk` depuis les [releases](https://github.com/Kianouch/WatchClaude/releases).
+1. Télécharge l'APK depuis les [releases](https://github.com/Kianouch/WatchClaude/releases) : `WatchClaude-X.Y-armeabi-v7a.apk` (32 bits) pour la Galaxy Watch Ultra 2, `WatchClaude-X.Y-arm64-v8a.apk` pour une montre en 64 bits (`adb shell getprop ro.product.cpu.abilist` : le premier de la liste l'emporte).
 2. Sur la montre : **Paramètres > À propos de la montre > Informations sur le logiciel**, touche 5 fois **Version du logiciel**.
 3. **Options de développement** : active **Débogage ADB** puis **Débogage sans fil** (même Wi-Fi que l'ordinateur), puis **Associer un nouvel appareil**.
 4. Sur l'ordinateur :
    ```
    adb pair IP:PORT_ASSOCIATION
    adb connect IP:PORT_DEBOGAGE
-   adb install WatchClaude-X.Y.apk
+   adb install WatchClaude-X.Y-armeabi-v7a.apk
    ```
-5. Envoie la clé API (voir plus haut), puis ouvre WatchClaude.
+5. Ouvre WatchClaude et connecte-toi à claude.ai (ou, en mode API, envoie la clé API : voir plus haut).
 
 Ensuite, les mises à jour se font depuis l'appli (menu > Mises à jour, ou automatiquement).
 
@@ -62,10 +64,18 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 ## Mises à jour
 
 - Compilation automatique par GitHub Actions à chaque envoi sur `main`, publiée comme release `vX.Y`.
+- Avant de télécharger, l'appli propose d'activer le Wi-Fi si la montre n'y est pas (désactivable dans le menu).
 - L'appli vérifie les releases (au retour dans l'appli, et toutes les 3 h en arrière-plan) et propose l'installation.
 - Numéro de version : `appVersion` dans `app/build.gradle` ; historique dans `CHANGELOG.md`.
 
 ## Historique des versions
+
+### 0.9
+- **Mode claude.ai (par défaut)** : WatchClaude repasse par ton compte claude.ai (moteur Firefox embarqué, comme OttoClaude) et sait donc tout ce que sait ton Claude : mémoire, historique, projets, connecteurs. Tout en gardant la nouvelle interface : écoute dans l'appli, lecture à voix haute, assistant par défaut. Première fois : connexion sur la page claude.ai (« Continuer avec l'e-mail »).
+- **Mode API** toujours disponible : menu ⋯ > Mode (clé API, modèle au choix).
+- Menu ⋯ > Voir claude.ai : la vraie page (connexion, historique), bouton ← pour revenir.
+- **Mises à jour : proposition d'activer le Wi-Fi** si la montre n'y est pas (l'APK pèse une centaine de Mo). Android ne laisse pas une appli l'allumer elle-même : le réglage Wi-Fi s'ouvre et la mise à jour reprend toute seule une fois connecté. Désactivable : menu > Proposer le Wi-Fi.
+- Retour aux **APK par processeur** : `armeabi-v7a` (32 bits, Galaxy Watch Ultra 2) et `arm64-v8a` ; la mise à jour intégrée choisit la bonne.
 
 ### 0.8
 - **Assistant par défaut** : au démarrage, tant que WatchClaude n'est pas l'assistant de la montre, il propose de le devenir (Oui / Plus tard / Ne plus demander). « Oui » demande le rôle à Android, ou ouvre le réglage des applis par défaut si la montre ne permet pas la demande directe.

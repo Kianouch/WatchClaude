@@ -1,5 +1,12 @@
 # Versions
 
+## 0.9
+- **Mode claude.ai (par défaut)** : WatchClaude repasse par ton compte claude.ai (moteur Firefox embarqué, comme OttoClaude) et sait donc tout ce que sait ton Claude : mémoire, historique, projets, connecteurs. Tout en gardant la nouvelle interface : écoute dans l'appli, lecture à voix haute, assistant par défaut. Première fois : connexion sur la page claude.ai (« Continuer avec l'e-mail »).
+- **Mode API** toujours disponible : menu ⋯ > Mode (clé API, modèle au choix).
+- Menu ⋯ > Voir claude.ai : la vraie page (connexion, historique), bouton ← pour revenir.
+- **Mises à jour : proposition d'activer le Wi-Fi** si la montre n'y est pas (l'APK pèse une centaine de Mo). Android ne laisse pas une appli l'allumer elle-même : le réglage Wi-Fi s'ouvre et la mise à jour reprend toute seule une fois connecté. Désactivable : menu > Proposer le Wi-Fi.
+- Retour aux **APK par processeur** : `armeabi-v7a` (32 bits, Galaxy Watch Ultra 2) et `arm64-v8a` ; la mise à jour intégrée choisit la bonne.
+
 ## 0.8
 - **Assistant par défaut** : au démarrage, tant que WatchClaude n'est pas l'assistant de la montre, il propose de le devenir (Oui / Plus tard / Ne plus demander). « Oui » demande le rôle à Android, ou ouvre le réglage des applis par défaut si la montre ne permet pas la demande directe.
 - Même réglage dans le menu ⋯ > Assistant par défaut.
