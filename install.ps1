@@ -59,7 +59,10 @@ function AdbRun {
     $all = @()
     if ($Device) { $all += @('-s', $Device) }
     $all += $args
-    $out = & $Adb @all 2>&1 | Out-String
+    # adb écrit des avertissements sur stderr (ex. « intent has been delivered… ») : ce ne sont pas
+    # des erreurs. Windows PowerShell les transformerait en erreur fatale avec 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    $out = & $Adb @all 2>&1 | ForEach-Object { "$_" } | Out-String
     return $out.Trim()
 }
 
@@ -77,7 +80,7 @@ if (YesNo "Première fois avec cet ordinateur (il faut d'abord appairer) ?" $fal
     Say 'Sur la montre : Débogage sans fil > Associer un nouvel appareil.'
     $pairAddr = Ask "Adresse:port d'appairage (ex. 192.168.1.20:41235)"
     $pairCode = Ask "Code d'appairage à 6 chiffres"
-    $out = & $Adb pair $pairAddr $pairCode 2>&1 | Out-String
+    $out = AdbRun pair $pairAddr $pairCode
     Say $out.Trim()
     if ($out -notmatch 'Successfully paired') { Fail "L'appairage a échoué. Vérifie l'adresse, le port et le code, puis relance." }
 }
@@ -91,7 +94,7 @@ if ($addr -match '^\d+$' -and $lastIp) {
     $port = Ask 'Port'
     $addr = "${addr}:$port"
 }
-$out = & $Adb connect $addr 2>&1 | Out-String
+$out = AdbRun connect $addr
 Say $out.Trim()
 if ($out -notmatch 'connected to') { Fail "Connexion impossible. La montre et l'ordinateur sont-ils sur le même Wi-Fi ? Le port a-t-il changé ?" }
 $Device = $addr
@@ -121,8 +124,18 @@ if ((Test-Path $apk) -and ((Get-Item $apk).Length -eq $asset.size)) {
 # ---------------------------------------------------------------- 3. installation
 
 Step '3. Installation sur la montre'
-Say "Envoi vers la montre (une à deux minutes en Wi-Fi)…"
-$out = AdbRun install -r $apk
+$installed = Shell "dumpsys package $Package | grep versionName"
+$latest = $release.tag_name.TrimStart('v')
+$skip = $false
+if ($installed -match "versionName=$([regex]::Escape($latest))\s*$") {
+    $skip = -not (YesNo "WatchClaude $latest est déjà installé. Réinstaller quand même ?" $false)
+}
+if ($skip) {
+    $out = 'Success'
+} else {
+    Say "Envoi vers la montre (une à deux minutes en Wi-Fi)…"
+    $out = AdbRun install -r $apk
+}
 Say $out
 if ($out -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match') {
     if (YesNo "Une version signée autrement est installée. La désinstaller puis réinstaller ?") {
