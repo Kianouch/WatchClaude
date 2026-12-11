@@ -42,6 +42,31 @@ La réponse s'affiche pendant que Claude l'écrit, puis la montre vibre et la li
 
 ## Installer sur la montre
 
+### Le plus simple : le script Windows (tout depuis l'ordinateur)
+
+Sur la montre, active d'abord le **Débogage sans fil** (étapes 2 et 3 ci-dessous). Puis, dans PowerShell sur l'ordinateur :
+
+```powershell
+irm https://raw.githubusercontent.com/Kianouch/WatchClaude/main/install.ps1 | iex
+```
+
+Le script ([install.ps1](install.ps1)) :
+1. appaire la montre si besoin (`adb pair`) et s'y connecte (`adb connect`) ; il retient la dernière adresse, il suffit de redonner le port quand il change ;
+2. détecte le processeur de la montre et télécharge le bon APK de la dernière version ;
+3. l'installe (installation neuve ou mise à jour) et accorde micro et notifications ;
+4. te demande ton e-mail claude.ai et le place dans la page de connexion sur la montre ;
+5. te demande de coller le code reçu par mail (ou le lien du mail) et termine la connexion.
+
+Aucune saisie sur la montre. adb absent ? Le script propose de télécharger les outils Android officiels.
+
+Pour se reconnecter plus tard sans réinstaller, mêmes commandes à la main :
+```
+adb shell am start -n net.kianouch.watchclaude/.MainActivity --es login_email "toi@exemple.fr"
+adb shell am start -n net.kianouch.watchclaude/.MainActivity --es login_code "123456"
+```
+
+### À la main
+
 1. Télécharge l'APK depuis les [releases](https://github.com/Kianouch/WatchClaude/releases) : `WatchClaude-X.Y-armeabi-v7a.apk` (32 bits) pour la Galaxy Watch Ultra 2, `WatchClaude-X.Y-arm64-v8a.apk` pour une montre en 64 bits (`adb shell getprop ro.product.cpu.abilist` : le premier de la liste l'emporte).
 2. Sur la montre : **Paramètres > À propos de la montre > Informations sur le logiciel**, touche 5 fois **Version du logiciel**.
 3. **Options de développement** : active **Débogage ADB** puis **Débogage sans fil** (même Wi-Fi que l'ordinateur), puis **Associer un nouvel appareil**.
@@ -69,6 +94,11 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 - Numéro de version : `appVersion` dans `app/build.gradle` ; historique dans `CHANGELOG.md`.
 
 ## Historique des versions
+
+### 0.12
+- **Installation et connexion depuis l'ordinateur** : script Windows `install.ps1` (une ligne à coller dans PowerShell, voir « Installer sur la montre »). Il connecte la montre par ADB, télécharge et installe la bonne version, puis fait la connexion claude.ai : e-mail tapé sur l'ordinateur, code (ou lien) du mail collé sur l'ordinateur. Rien à taper sur la montre.
+- L'appli accepte `--es login_email`, `--es login_code` et `--es login_url` envoyés par adb.
+- **Encore moins de chauffe** : la page claude.ai ne fait plus aucun travail quand l'appli est cachée ou au repos, et elle est fermée 30 secondes après le passage en arrière-plan (au lieu de 2 minutes), sauf pendant une réponse ou une connexion en cours.
 
 ### 0.11
 - **Tout allégé pour que la montre reste fluide en mode claude.ai** :

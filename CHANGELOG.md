@@ -1,5 +1,10 @@
 # Versions
 
+## 0.12
+- **Installation et connexion depuis l'ordinateur** : script Windows `install.ps1` (une ligne à coller dans PowerShell, voir « Installer sur la montre »). Il connecte la montre par ADB, télécharge et installe la bonne version, puis fait la connexion claude.ai : e-mail tapé sur l'ordinateur, code (ou lien) du mail collé sur l'ordinateur. Rien à taper sur la montre.
+- L'appli accepte `--es login_email`, `--es login_code` et `--es login_url` envoyés par adb.
+- **Encore moins de chauffe** : la page claude.ai ne fait plus aucun travail quand l'appli est cachée ou au repos, et elle est fermée 30 secondes après le passage en arrière-plan (au lieu de 2 minutes), sauf pendant une réponse ou une connexion en cours.
+
 ## 0.11
 - **Tout allégé pour que la montre reste fluide en mode claude.ai** :
   - la page claude.ai ne s'affiche et ne tourne à pleine vitesse que quand on en a besoin (vue complète, réponse en cours, premier chargement) ; le reste du temps elle est cachée et en veille ;

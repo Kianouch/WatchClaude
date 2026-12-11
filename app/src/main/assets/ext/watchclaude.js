@@ -173,6 +173,8 @@
       sendLast();
     } else if (msg.type === "type") {
       typeIntoPage(String(msg.text || ""), !!msg.submit);
+    } else if (msg.type === "login") {
+      loginFill(String(msg.text || "").trim(), msg.kind === "code" ? "code" : "email");
     } else if (msg.type === "voice") {
       const b = findVoiceButton();
       if (b) b.click();
@@ -216,14 +218,74 @@
     if (submit) {
       setTimeout(() => {
         const form = el.form;
-        const btn = (form && form.querySelector('button[type="submit"], button:not([type])'))
-            || Array.from(document.querySelectorAll("button")).find((b) =>
-                visible(b) && !b.disabled && /continu|suivant|next|verify|vérif|connexion|log ?in|sign ?in/i.test(b.innerText || ""));
-        if (btn) btn.click();
-        else if (form && form.requestSubmit) form.requestSubmit();
+        clickSubmit(el);
       }, 300);
     }
     post({ type: "typed", ok: true });
+  }
+
+  const NOT_SUBMIT = /google|apple|sso|microsoft|github/i;
+  function clickSubmit(el) {
+    const form = el.form || (el.closest && el.closest("form"));
+    const ok = (b) => visible(b) && !b.disabled && !NOT_SUBMIT.test(b.innerText || b.getAttribute("aria-label") || "");
+    const btn = (form && Array.from(form.querySelectorAll('button[type="submit"], button:not([type])')).find(ok))
+        || Array.from(document.querySelectorAll("button")).find((b) =>
+            ok(b) && /continu|suivant|next|verify|vérif|valider|connexion|log ?in|sign ?in/i.test(b.innerText || ""));
+    if (btn) btn.click();
+    else if (form && form.requestSubmit) form.requestSubmit();
+  }
+
+  function setValue(el, text) {
+    el.focus();
+    if (el.select) el.select();
+    let ok = false;
+    try { ok = document.execCommand("insertText", false, text); } catch (e) { ok = false; }
+    if (!ok || el.value !== text) {
+      // React n'écoute pas une simple affectation : on passe par le « setter » natif du champ.
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setter.call(el, text);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+
+  // --- Connexion pilotée depuis l'ordinateur (script d'installation) : e-mail puis code ---
+  function emailField() {
+    return Array.from(document.querySelectorAll('input[type="email"], input[name="email"], input[autocomplete="email"], input[autocomplete="username"]'))
+        .find((el) => visible(el) && !el.disabled) || null;
+  }
+
+  function codeFields() {
+    const boxes = Array.from(document.querySelectorAll("input")).filter((el) =>
+        visible(el) && !el.disabled && el.maxLength === 1 && !/^(hidden|checkbox|radio|submit|button|email)$/i.test(el.type || ""));
+    if (boxes.length >= 4) return boxes;   // une case par chiffre
+    const one = Array.from(document.querySelectorAll('input[autocomplete="one-time-code"], input[name*="code" i], input[id*="code" i], input[inputmode="numeric"], input[type="tel"], input[type="number"], input[type="text"], input:not([type])'))
+        .find((el) => visible(el) && !el.disabled && el.type !== "email");
+    return one ? [one] : [];
+  }
+
+  let loginJob = null;
+  function loginFill(text, kind) {
+    if (loginJob) clearInterval(loginJob);
+    let tries = 0;
+    loginJob = setInterval(() => {
+      tries++;
+      const fields = kind === "email" ? (emailField() ? [emailField()] : []) : codeFields();
+      if (fields.length === 0) {
+        if (tries > 60) { clearInterval(loginJob); loginJob = null; post({ type: "login", kind, ok: false }); }
+        return;
+      }
+      clearInterval(loginJob);
+      loginJob = null;
+      if (fields.length > 1) {
+        const chars = text.replace(/\s/g, "").split("");
+        fields.forEach((el, i) => { if (chars[i] !== undefined) setValue(el, chars[i]); });
+      } else {
+        setValue(fields[0], text);
+      }
+      setTimeout(() => clickSubmit(fields[fields.length - 1]), 400);
+      post({ type: "login", kind, ok: true });
+    }, 500);
   }
 
   function sendLast() {
@@ -235,6 +297,7 @@
   let lastState = "";
   let lastHref = "";
   function checkState() {
+    if (document.hidden) return;   // page en veille : aucun travail
     fitViewport();
     const s = { type: "state", href: location.href, login: isLogin(), composer: !!composer() };
     const key = JSON.stringify(s);
@@ -248,4 +311,5 @@
   document.addEventListener("DOMContentLoaded", () => { fitViewport(); handleQueryParam(); });
   checkState();
   setInterval(checkState, 1000);
+  document.addEventListener("visibilitychange", checkState);
 })();

@@ -88,7 +88,10 @@ public class MainActivity extends Activity {
     private static final String PREF_WIFI_ASK = "wifi_ask_for_update";
     private static final String SHORT_SUFFIX = "\n\n(Réponds brièvement : je lis sur l'écran rond d'une montre.)";
     private static final long REPLY_TIMEOUT_MS = 90_000;
-    private static final long BACKGROUND_CLOSE_MS = 2 * 60_000;
+    private static final long BACKGROUND_CLOSE_MS = 30_000;
+    static final String EXTRA_LOGIN_EMAIL = "login_email";
+    static final String EXTRA_LOGIN_CODE = "login_code";
+    static final String EXTRA_LOGIN_URL = "login_url";
 
     /** Écran en cours, pour l'avis de mise à jour en arrière-plan (voir Updater). */
     static volatile MainActivity current;
@@ -120,7 +123,8 @@ public class MainActivity extends Activity {
     private boolean foreground;
     /** Appli en arrière-plan depuis un moment : on ferme claude.ai pour rendre la mémoire à la montre. */
     private final Runnable closeWebLater = () -> {
-        if (!foreground && !waiting && web.isStarted()) stopWeb();
+        // Jamais pendant une connexion en cours : la page du code serait perdue.
+        if (!foreground && !waiting && !fullViewForLogin && web.isStarted()) stopWeb();
     };
     private final Runnable startWebLater = () -> {
         if (foreground && webMode()) startWeb();
@@ -162,7 +166,11 @@ public class MainActivity extends Activity {
 
         if (savedInstanceState == null) {
             // Au démarrage : proposer de devenir l'assistant par défaut (sinon, écoute directe).
-            if (!maybeOfferDefaultAssistant()) handleIntent(getIntent());
+            // (Sauf ouverture depuis l'ordinateur : clé API, e-mail ou code de connexion.)
+            Intent in = getIntent();
+            boolean fromComputer = in != null && (in.hasExtra(EXTRA_API_KEY)
+                    || in.hasExtra(EXTRA_LOGIN_EMAIL) || in.hasExtra(EXTRA_LOGIN_CODE) || in.hasExtra(EXTRA_LOGIN_URL));
+            if (fromComputer || !maybeOfferDefaultAssistant()) handleIntent(in);
         }
     }
 
@@ -188,6 +196,32 @@ public class MainActivity extends Activity {
         if (key != null && !key.trim().isEmpty()) {
             intent.removeExtra(EXTRA_API_KEY);
             saveKey(key);
+            return;
+        }
+        // Connexion depuis l'ordinateur (install.ps1) : adb shell am start ... --es login_email / --es login_code
+        String link = intent.getStringExtra(EXTRA_LOGIN_URL);
+        if (link != null && !link.trim().isEmpty()) {
+            intent.removeExtra(EXTRA_LOGIN_URL);
+            if (!webMode()) prefs.edit().putString(PREF_BACKEND, "web").apply();
+            startWeb();
+            fullViewForLogin = true;
+            showFullView(true);
+            if (web.openClaudeLink(link.trim())) setStatus("Ouverture du lien de connexion…");
+            else toast("Ce lien ne mène pas à claude.ai");
+            return;
+        }
+        String email = intent.getStringExtra(EXTRA_LOGIN_EMAIL);
+        String code = intent.getStringExtra(EXTRA_LOGIN_CODE);
+        if ((email != null && !email.trim().isEmpty()) || (code != null && !code.trim().isEmpty())) {
+            intent.removeExtra(EXTRA_LOGIN_EMAIL);
+            intent.removeExtra(EXTRA_LOGIN_CODE);
+            if (!webMode()) prefs.edit().putString(PREF_BACKEND, "web").apply();
+            startWeb();
+            fullViewForLogin = true;
+            showFullView(true);
+            boolean isCode = code != null && !code.trim().isEmpty();
+            web.loginFill(isCode ? "code" : "email", isCode ? code.trim() : email.trim());
+            setStatus(isCode ? "Envoi du code…" : "Envoi de l'e-mail…");
             return;
         }
         String action = intent.getAction();
@@ -393,6 +427,13 @@ public class MainActivity extends Activity {
                 if (!waiting && (st.toString().startsWith("Chargement") || st.toString().startsWith("Connecte")
                         || st.toString().startsWith("Pas de réseau"))) setStatus("");
             }
+        }
+
+        @Override
+        public void onLoginFilled(String kind, boolean ok) {
+            if (!ok) toast("Champ de connexion introuvable : utilise le bouton ⌨");
+            else if ("code".equals(kind)) toast("Code envoyé");
+            else toast("E-mail envoyé : le code arrive dans ta boîte mail");
         }
 
         @Override
@@ -614,6 +655,11 @@ public class MainActivity extends Activity {
     private void setWaiting(boolean on) {
         waiting = on;
         updateWebActivity();
+        // Réponse arrivée alors que l'appli est en arrière-plan : on libère claude.ai peu après.
+        if (!on && !foreground) {
+            handler.removeCallbacks(closeWebLater);
+            handler.postDelayed(closeWebLater, BACKGROUND_CLOSE_MS);
+        }
         if (on) {
             // L'écran reste allumé le temps que Claude réponde.
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

@@ -41,6 +41,9 @@ final class WebBackend {
         void onOffline();
 
         void openExternally(Uri uri);
+
+        /** E-mail ou code de connexion placé dans la page (ou champ introuvable). */
+        void onLoginFilled(String kind, boolean ok);
     }
 
     static final String HOME_URL = "https://claude.ai/new";
@@ -64,6 +67,7 @@ final class WebBackend {
     private boolean login;
     private boolean ready;
     private boolean active = true;
+    private JSONObject pendingLogin;   // e-mail / code reçu avant que la page soit prête
 
     WebBackend(Activity activity, SharedPreferences prefs, Host host) {
         this.activity = activity;
@@ -186,6 +190,20 @@ final class WebBackend {
         send(o);
     }
 
+    /** Connexion depuis l'ordinateur : place l'e-mail (kind "email") ou le code (kind "code") et valide. */
+    void loginFill(String kind, String text) {
+        JSONObject o = json("type", "login", "kind", kind, "text", text);
+        if (port != null) send(o);
+        else pendingLogin = o;
+    }
+
+    /** Lien de connexion (reçu par mail) ouvert dans la page, s'il mène bien à claude.ai. */
+    boolean openClaudeLink(String url) {
+        if (url == null || !isClaudeOrigin(url)) return false;
+        load(url);
+        return true;
+    }
+
     void focusPage() {
         if (view != null) view.requestFocus();
     }
@@ -230,6 +248,10 @@ final class WebBackend {
         @Override
         public void onConnect(WebExtension.Port p) {
             port = p;
+            if (pendingLogin != null) {
+                p.postMessage(pendingLogin);
+                pendingLogin = null;
+            }
             p.setDelegate(new WebExtension.PortDelegate() {
                 @Override
                 public void onPortMessage(Object message, WebExtension.Port from) {
@@ -262,6 +284,9 @@ final class WebBackend {
                 break;
             case "reply":
                 host.onReply(msg.optString("text"), msg.optBoolean("streaming"));
+                break;
+            case "login":
+                host.onLoginFilled(msg.optString("kind"), msg.optBoolean("ok"));
                 break;
             case "last":
                 host.onLast(msg.optString("question"), msg.optString("answer"));
