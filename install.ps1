@@ -54,16 +54,32 @@ function Find-Adb {
 $Adb = Find-Adb
 $Device = $null
 
+$AdbTimeout = 60   # secondes ; l'installation a droit à plus
+
 function AdbRun {
-    # adb avec la montre choisie ; renvoie la sortie en texte.
+    # adb avec la montre choisie ; renvoie la sortie (stdout + stderr) en texte.
+    # Jamais bloquant : au-delà du délai, adb est arrêté et on continue.
+    # (Les avertissements d'adb sur stderr ne sont pas des erreurs.)
     $all = @()
     if ($Device) { $all += @('-s', $Device) }
     $all += $args
-    # adb écrit des avertissements sur stderr (ex. « intent has been delivered… ») : ce ne sont pas
-    # des erreurs. Windows PowerShell les transformerait en erreur fatale avec 'Stop'.
-    $ErrorActionPreference = 'Continue'
-    $out = & $Adb @all 2>&1 | ForEach-Object { "$_" } | Out-String
-    return $out.Trim()
+    $quoted = $all | ForEach-Object { $a = "$_"; if ($a -match '[\s"'']' -or $a -eq '') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Adb
+    $psi.Arguments = ($quoted -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($AdbTimeout * 1000)) {
+        try { $p.Kill() } catch { }
+        return "(adb ne répond pas après $AdbTimeout s)"
+    }
+    $p.WaitForExit()
+    return ($outTask.Result + $errTask.Result).Trim()
 }
 
 function Shell($command) { return AdbRun shell $command }
@@ -134,16 +150,19 @@ if ($skip) {
     $out = 'Success'
 } else {
     Say "Envoi vers la montre (une à deux minutes en Wi-Fi)…"
+    $AdbTimeout = 900
     $out = AdbRun install -r $apk
 }
 Say $out
 if ($out -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match') {
     if (YesNo "Une version signée autrement est installée. La désinstaller puis réinstaller ?") {
         AdbRun uninstall $Package | Out-Null
+        $AdbTimeout = 900
         $out = AdbRun install $apk
         Say $out
     }
 }
+$AdbTimeout = 60
 if ($out -notmatch 'Success') { Fail "L'installation a échoué." }
 # Autorisations accordées d'ici : rien à valider sur la montre.
 foreach ($perm in 'android.permission.RECORD_AUDIO', 'android.permission.POST_NOTIFICATIONS') {
@@ -165,11 +184,14 @@ function Send-ToApp($extra, $value) {
 function Watch-Login($seconds) {
     $seen = 0
     $deadline = (Get-Date).AddSeconds($seconds)
+    Write-Host "   Attente de la montre ($seconds s max) " -NoNewline
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 2
-        $lines = @((AdbRun logcat -d -s 'WatchClaude:I') -split "`r?`n" | Where-Object { $_ -match 'WatchClaude' })
+        Write-Host '.' -NoNewline
+        $lines = @((AdbRun logcat -d -s 'WatchClaude:V') -split "`r?`n" | Where-Object { $_ -match 'WatchClaude' })
         for ($k = $seen; $k -lt $lines.Count; $k++) {
             $msg = ($lines[$k] -replace '^.*?WatchClaude\s*:\s*', '')
+            Write-Host ''
             Say "   montre : $msg" DarkGray
             if ($msg -match 'page login=false ready=true|logged_in') { return 'ok' }
             if ($msg -match ' code_screen') { return 'code_screen' }
@@ -178,6 +200,8 @@ function Watch-Login($seconds) {
         }
         $seen = $lines.Count
     }
+    Write-Host ''
+    Say "   Pas de nouvelles de la montre en $seconds s. Regarde son écran : elle est peut-être déjà connectée." Yellow
     return 'timeout'
 }
 
@@ -209,11 +233,13 @@ if ($choice -eq '1') {
         if (-not $cookie) { break }
         if ($cookie -notmatch '^sk-ant-') { Say "Ça ne ressemble pas à un sessionKey (sk-ant-…). J'essaie quand même." Yellow }
         if ($cookie -notmatch '^[A-Za-z0-9_\-]+$') { Say 'La valeur contient des caractères inattendus (espace, guillemet…). Recopie-la.' Yellow; continue }
+        Say 'Cookie reçu, envoi à la montre…'
         AdbRun logcat -c | Out-Null
         Send-ToApp 'login_cookie' $cookie
         $cookie = $null
         $r = Watch-Login 40
         if ($r -eq 'ok') { $done = $true; Say 'Connecté à claude.ai sur la montre !' Green }
+        elseif (YesNo 'Sur la montre, la conversation claude.ai est-elle affichée (connexion réussie) ?' $false) { $done = $true }
         else { Say "Pas de connexion ($r). Vérifie la valeur copiée, ou choisis l'e-mail ensuite." Yellow; if (-not (YesNo 'Réessayer avec un autre cookie ?')) { break } }
     }
     if (-not $done) { $choice = if (YesNo "Essayer l'e-mail + code ?") { '2' } else { '0' } }

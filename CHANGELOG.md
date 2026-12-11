@@ -1,5 +1,9 @@
 # Versions
 
+## 0.14
+- Script `install.ps1` : plus de blocage possible après le collage du cookie. Chaque commande adb a un délai maximal, une ligne de progression s'affiche pendant l'attente de la montre, et un message clair apparaît si la montre ne répond pas.
+- Journal de connexion de l'appli plus visible (niveau avertissement), pour que le script le lise sur les montres Samsung.
+
 ## 0.13
 - **Connexion par le cookie du navigateur** : le script `install.ps1` propose de coller la valeur du cookie `sessionKey` de claude.ai copiée depuis Firefox (F12 > Stockage > Cookies). L'appli la pose dans son moteur et recharge claude.ai : connecté, sans mail ni code. Extra adb : `--es login_cookie`.
 - **Connexion par e-mail fiabilisée** : le bouton « Continuer avec l'e-mail » est bien visé (jamais « Continuer avec Google »), et la saisie passe par les événements que la page attend.

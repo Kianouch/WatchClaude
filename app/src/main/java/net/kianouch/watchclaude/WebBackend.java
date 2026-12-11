@@ -210,10 +210,10 @@ final class WebBackend {
     private void sendOrQueue(JSONObject o, String kind) {
         if (port != null) {
             send(o);
-            Log.i(TAG, "login " + kind + " sent_to_page");
+            Log.w(TAG, "login " + kind + " sent_to_page");
         } else {
             pendingLogin = o;
-            Log.i(TAG, "login " + kind + " queued (page not loaded yet)");
+            Log.w(TAG, "login " + kind + " queued (page not loaded yet)");
         }
     }
 
@@ -291,7 +291,7 @@ final class WebBackend {
             case "state": {
                 boolean newLogin = msg.optBoolean("login"), newReady = msg.optBoolean("composer");
                 if (newLogin != login || newReady != ready) {
-                    Log.i(TAG, "page login=" + newLogin + " ready=" + newReady);
+                    Log.w(TAG, "page login=" + newLogin + " ready=" + newReady);
                 }
                 login = newLogin;
                 ready = newReady;
@@ -311,7 +311,7 @@ final class WebBackend {
                 break;
             case "login_status": {
                 String kind = msg.optString("kind"), stage = msg.optString("stage"), detail = msg.optString("detail");
-                Log.i(TAG, "login " + kind + " " + stage + (detail.isEmpty() ? "" : " : " + detail));
+                Log.w(TAG, "login " + kind + " " + stage + (detail.isEmpty() ? "" : " : " + detail));
                 host.onLoginStatus(kind, stage, detail);
                 break;
             }
