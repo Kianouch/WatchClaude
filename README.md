@@ -70,6 +70,15 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 
 ## Historique des versions
 
+### 0.11
+- **Tout allégé pour que la montre reste fluide en mode claude.ai** :
+  - la page claude.ai ne s'affiche et ne tourne à pleine vitesse que quand on en a besoin (vue complète, réponse en cours, premier chargement) ; le reste du temps elle est cachée et en veille ;
+  - plus d'images, de vidéos, de polices téléchargées ni de pisteurs (statistiques, publicité) : seul le texte est chargé ;
+  - plus d'animations ni d'effets de flou dans la page ;
+  - moteur réglé pour la montre : un seul onglet en mode mobile, moins de processus en mémoire, pas de listes de sécurité à télécharger ;
+  - l'écran rond s'affiche tout de suite, claude.ai démarre juste après ;
+  - après 2 minutes en arrière-plan, claude.ai est fermé pour libérer la mémoire (la conversation reprend à la réouverture).
+
 ### 0.10
 - **Correction : impossible de taper son e-mail sur la page de connexion claude.ai.** La page reçoit maintenant le focus du clavier de la montre quand on touche un champ.
 - **Bouton ⌨ dans la vue claude.ai** (à gauche du ←) : saisie native de la montre (clavier, dictée), le texte est placé dans le champ de la page puis validé. Sert pour l'e-mail, puis pour le code reçu par mail.

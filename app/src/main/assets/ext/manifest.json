@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "WatchClaude",
-  "version": "0.3",
+  "version": "0.4",
   "description": "Pont entre claude.ai et l'appli WatchClaude (envoi de la question, réponse affichée sur la montre).",
   "browser_specific_settings": {
     "gecko": {
@@ -16,13 +16,24 @@
       "js": [
         "watchclaude.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "css": [
+        "lite.css"
+      ]
     }
   ],
   "permissions": [
     "nativeMessaging",
     "nativeMessagingFromContent",
     "geckoViewAddons",
-    "*://claude.ai/*"
-  ]
+    "*://claude.ai/*",
+    "webRequest",
+    "webRequestBlocking",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "lite.js"
+    ]
+  }
 }

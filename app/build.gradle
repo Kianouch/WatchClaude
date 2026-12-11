@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 
 // Numéro de version : à changer ici seulement (0.1, 0.2, 0.3…).
 // Le code interne Android en est déduit : 0.3 -> 3, 1.2 -> 102.
-def appVersion = '0.10'
+def appVersion = '0.11'
 def (vMajor, vMinor) = appVersion.tokenize('.').collect { it as int }
 
 android {

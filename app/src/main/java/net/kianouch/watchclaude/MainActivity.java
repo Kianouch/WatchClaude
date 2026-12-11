@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
     private static final String PREF_WIFI_ASK = "wifi_ask_for_update";
     private static final String SHORT_SUFFIX = "\n\n(Réponds brièvement : je lis sur l'écran rond d'une montre.)";
     private static final long REPLY_TIMEOUT_MS = 90_000;
+    private static final long BACKGROUND_CLOSE_MS = 2 * 60_000;
 
     /** Écran en cours, pour l'avis de mise à jour en arrière-plan (voir Updater). */
     static volatile MainActivity current;
@@ -116,6 +117,14 @@ public class MainActivity extends Activity {
     private ImageButton btnBack, btnPageKeyboard;
     private boolean fullView, fullViewForLogin;
     private String lastQuestion;
+    private boolean foreground;
+    /** Appli en arrière-plan depuis un moment : on ferme claude.ai pour rendre la mémoire à la montre. */
+    private final Runnable closeWebLater = () -> {
+        if (!foreground && !waiting && web.isStarted()) stopWeb();
+    };
+    private final Runnable startWebLater = () -> {
+        if (foreground && webMode()) startWeb();
+    };
     private final Runnable replyTimeout = () -> {
         if (!waiting) return;
         setWaiting(false);
@@ -131,7 +140,6 @@ public class MainActivity extends Activity {
         keys = new ApiKeyStore(prefs);
         setContentView(makeRoot());
         web = new WebBackend(this, prefs, new WebHost());
-        if (webMode()) startWeb();
         speaker = new Speaker(this);
         voice = new VoiceInput(this, new VoiceCallbacks());
         current = this;
@@ -191,6 +199,26 @@ public class MainActivity extends Activity {
             // Petit délai : laisser l'écran s'afficher avant d'écouter.
             handler.postDelayed(this::dictate, 250);
         }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        foreground = true;
+        handler.removeCallbacks(closeWebLater);
+        // L'interface ronde s'affiche d'abord ; claude.ai démarre juste après, sans la bloquer.
+        if (webMode() && !web.isStarted()) handler.postDelayed(startWebLater, 300);
+        updateWebActivity();
+    }
+
+    @Override
+    protected void onStop() {
+        foreground = false;
+        handler.removeCallbacks(startWebLater);
+        updateWebActivity();
+        handler.removeCallbacks(closeWebLater);
+        handler.postDelayed(closeWebLater, BACKGROUND_CLOSE_MS);
+        super.onStop();
     }
 
     @Override
@@ -259,6 +287,19 @@ public class MainActivity extends Activity {
         return all;
     }
 
+    /**
+     * La page claude.ai ne travaille que quand on en a besoin : vue complète, réponse en cours ou
+     * premier chargement. Le reste du temps elle est cachée (aucun rendu) et mise en veille par le moteur.
+     */
+    private void updateWebActivity() {
+        if (web == null || !web.isStarted()) return;
+        boolean need = foreground && (fullView || waiting || !web.isReady());
+        web.setActive(need);
+        // Pendant une réponse la page reste rendue (sous l'écran rond) : certaines animations de texte
+        // de claude.ai n'avancent que si la page s'affiche.
+        webContainer.setVisibility(fullView || (waiting && foreground) ? View.VISIBLE : View.INVISIBLE);
+    }
+
     private boolean webMode() {
         return "web".equals(prefs.getString(PREF_BACKEND, "web"));
     }
@@ -270,8 +311,11 @@ public class MainActivity extends Activity {
 
     private void startWeb() {
         if (!web.isStarted()) {
+            handler.removeCallbacks(startWebLater);
+            webContainer.setVisibility(View.INVISIBLE);
             webContainer.addView(web.start(), matchParent());
-            setStatus("Chargement de claude.ai…");
+            if (!waiting) setStatus("Chargement de claude.ai…");
+            updateWebActivity();
         }
     }
 
@@ -289,6 +333,7 @@ public class MainActivity extends Activity {
         watchView.setVisibility(fullView ? View.GONE : View.VISIBLE);
         btnBack.setVisibility(fullView ? View.VISIBLE : View.GONE);
         btnPageKeyboard.setVisibility(fullView ? View.VISIBLE : View.GONE);
+        updateWebActivity();
         if (fullView) web.focusPage();
         else scroll.requestFocus();
     }
@@ -331,6 +376,7 @@ public class MainActivity extends Activity {
     private class WebHost implements WebBackend.Host {
         @Override
         public void onPageState(boolean login, boolean ready) {
+            updateWebActivity();
             if (login) {
                 setStatus("Connecte-toi à claude.ai (une seule fois)");
                 if (!fullView) {
@@ -567,6 +613,7 @@ public class MainActivity extends Activity {
 
     private void setWaiting(boolean on) {
         waiting = on;
+        updateWebActivity();
         if (on) {
             // L'écran reste allumé le temps que Claude réponde.
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

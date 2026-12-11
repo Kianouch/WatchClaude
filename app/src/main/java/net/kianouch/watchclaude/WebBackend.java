@@ -10,10 +10,12 @@ import android.util.Base64;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.mozilla.geckoview.AllowOrDeny;
+import org.mozilla.geckoview.ContentBlocking;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
 import org.mozilla.geckoview.GeckoSession;
+import org.mozilla.geckoview.GeckoSessionSettings;
 import org.mozilla.geckoview.GeckoView;
 import org.mozilla.geckoview.WebExtension;
 import org.mozilla.geckoview.WebRequestError;
@@ -61,6 +63,7 @@ final class WebBackend {
     private boolean canGoBack;
     private boolean login;
     private boolean ready;
+    private boolean active = true;
 
     WebBackend(Activity activity, SharedPreferences prefs, Host host) {
         this.activity = activity;
@@ -78,9 +81,31 @@ final class WebBackend {
                     .automaticFontSizeAdjustment(false)
                     .fontSizeFactor(1.15f)
                     .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_DARK)   // écran OLED
+                    // Allègement pour la montre : pas de polices téléchargées, pas de zoom automatique,
+                    // pas d'anticrénelage GPU, pas de journal de console.
+                    .webFontsEnabled(false)
+                    .inputAutoZoomEnabled(false)
+                    .doubleTapZoomingEnabled(false)
+                    .glMsaaLevel(0)
+                    .consoleOutput(false)
+                    .loginAutofillEnabled(false)
+                    // Moins de processus : la montre a peu de mémoire.
+                    .fissionEnabled(false)
+                    .extensionsProcessEnabled(false)
+                    .lowMemoryDetection(true)
+                    // Pas de listes Safe Browsing / anti-pistage à télécharger : le blocage est fait par le module interne.
+                    .contentBlocking(new ContentBlocking.Settings.Builder()
+                            .safeBrowsing(ContentBlocking.SafeBrowsing.NONE)
+                            .antiTracking(ContentBlocking.AntiTracking.NONE)
+                            .build())
                     .build());
         }
-        session = new GeckoSession();
+        // Un seul onglet, en mode mobile, médias suspendus dès que la page n'est plus active.
+        session = new GeckoSession(new GeckoSessionSettings.Builder()
+                .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+                .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
+                .suspendMediaWhenInactive(true)
+                .build());
         session.setNavigationDelegate(new Nav());
         session.open(runtime);
         view = new GeckoView(activity);
@@ -96,6 +121,21 @@ final class WebBackend {
                     loadPending();
                 }, e -> loadPending());
         return view;
+    }
+
+    /**
+     * Page active (rendu, minuteries à pleine vitesse) seulement quand on en a besoin :
+     * vue complète, réponse en cours ou premier chargement. Sinon Gecko la met en veille.
+     */
+    void setActive(boolean on) {
+        if (session != null && on != active) {
+            active = on;
+            session.setActive(on);
+        }
+    }
+
+    boolean isReady() {
+        return ready;
     }
 
     boolean isStarted() {
