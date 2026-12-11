@@ -4,6 +4,7 @@ import com.anthropic.client.AnthropicClient;
 import com.anthropic.client.okhttp.AnthropicOkHttpClient;
 import com.anthropic.core.http.StreamResponse;
 import com.anthropic.errors.AnthropicServiceException;
+import com.anthropic.errors.BadRequestException;
 import com.anthropic.errors.RateLimitException;
 import com.anthropic.errors.UnauthorizedException;
 import com.anthropic.helpers.BetaMessageAccumulator;
@@ -14,6 +15,9 @@ import com.anthropic.models.beta.messages.BetaMessageParam;
 import com.anthropic.models.beta.messages.BetaOutputConfig;
 import com.anthropic.models.beta.messages.BetaRawMessageStreamEvent;
 import com.anthropic.models.beta.messages.BetaStopReason;
+import com.anthropic.models.beta.messages.BetaThinkingBlockBinding;
+import com.anthropic.models.beta.messages.BetaThinkingConfigAdaptive;
+import com.anthropic.models.beta.messages.BetaThinkingPrefixMismatchBehavior;
 import com.anthropic.models.beta.messages.BetaUserLocation;
 import com.anthropic.models.beta.messages.BetaWebSearchTool20260318;
 import com.anthropic.models.beta.messages.MessageCreateParams;
@@ -30,6 +34,9 @@ import java.util.TimeZone;
  * Aucune dépendance Android : la clé API est fournie par l'appli (stockée chiffrée sur la montre).
  *
  * - Historique gardé en mémoire tel que renvoyé par l'API (blocs de réflexion compris, non modifiés).
+ *   Les blocs de réflexion sont liés à la conversation exacte : le message système est donc figé pour
+ *   toute la conversation (l'heure part dans chaque question), et un bloc qui ne correspond plus
+ *   (changement de modèle…) est écarté par l'API au lieu de provoquer une erreur 400.
  * - Recherche web côté serveur (météo, actualité…), au plus 3 recherches par question.
  * - Opus 5.5 / Sonnet 5.5 : repli automatique côté serveur si une réponse est refusée.
  */
@@ -53,6 +60,8 @@ final class ClaudeClient {
     }
 
     private final List<BetaMessageParam> history = new ArrayList<>();
+    /** Message système de la conversation en cours, figé à sa première question. */
+    private String system;
     private AnthropicClient client;
     private String clientKey;
     private volatile StreamResponse<BetaRawMessageStreamEvent> current;
@@ -65,6 +74,7 @@ final class ClaudeClient {
 
     synchronized void reset() {
         history.clear();
+        system = null;
     }
 
     synchronized boolean isEmpty() {
@@ -84,9 +94,14 @@ final class ClaudeClient {
 
     /** Pose la question (bloquant : à appeler hors du fil principal). */
     void ask(String apiKey, String model, String question, Listener listener) {
+        ask(apiKey, model, question, listener, true);
+    }
+
+    private void ask(String apiKey, String model, String question, Listener listener, boolean mayRetry) {
         cancelled = false;
         synchronized (this) {
-            if (System.currentTimeMillis() - lastUse > IDLE_RESET_MS) history.clear();
+            if (System.currentTimeMillis() - lastUse > IDLE_RESET_MS) reset();
+            if (history.isEmpty() || system == null) system = systemPrompt();
             lastUse = System.currentTimeMillis();
             if (client == null || !apiKey.equals(clientKey)) {
                 client = AnthropicOkHttpClient.builder().apiKey(apiKey).build();
@@ -94,7 +109,8 @@ final class ClaudeClient {
             }
         }
         List<BetaMessageParam> turn = new ArrayList<>();
-        turn.add(BetaMessageParam.Companion.ofUser(question));
+        // L'heure va dans la question (et pas dans le message système, qui doit rester identique).
+        turn.add(BetaMessageParam.Companion.ofUser(question + "\n\n(" + now() + ")"));
         StringBuilder shown = new StringBuilder();
         try {
             for (int round = 0; round <= MAX_CONTINUATIONS; round++) {
@@ -118,11 +134,24 @@ final class ClaudeClient {
             listener.onError("Clé API refusée. Menu ⋯ > Clé API.");
         } catch (RateLimitException e) {
             listener.onError("Trop de questions d'un coup : réessaie dans un instant.");
+        } catch (BadRequestException e) {
+            boolean hadHistory;
+            synchronized (this) {
+                hadHistory = !history.isEmpty();
+            }
+            if (mayRetry && hadHistory && !cancelled) {
+                // Historique refusé : on repart d'une conversation neuve et on repose la question.
+                reset();
+                ask(apiKey, model, question, listener, false);
+                return;
+            }
+            listener.onError("Erreur de l'API (400). Menu > Nouvelle conversation, puis réessaie.\n"
+                    + shortText(e.apiMessage().orElse(e.getMessage())));
         } catch (AnthropicServiceException e) {
-            listener.onError("Erreur de l'API (" + e.statusCode() + ") : " + e.apiMessage().orElse(e.getMessage()));
+            listener.onError("Erreur de l'API (" + e.statusCode() + ").\n" + shortText(e.apiMessage().orElse(e.getMessage())));
         } catch (Exception e) {
             if (cancelled) return;
-            listener.onError("Pas de connexion à Claude : " + e.getMessage());
+            listener.onError("Pas de connexion à Claude.\n" + shortText(String.valueOf(e.getMessage())));
         }
     }
 
@@ -130,7 +159,14 @@ final class ClaudeClient {
         MessageCreateParams.Builder p = MessageCreateParams.builder()
                 .model(model)
                 .maxTokens(8000L)
-                .system(systemPrompt())
+                .system(system)
+                // Bloc de réflexion qui ne correspond plus à la conversation : l'API l'écarte au lieu d'échouer.
+                .thinking(BetaThinkingConfigAdaptive.builder()
+                        .blockBinding(BetaThinkingBlockBinding.builder()
+                                .prefixMismatchBehavior(BetaThinkingPrefixMismatchBehavior.DROP_BLOCK)
+                                .build())
+                        .build())
+                .addBeta(AnthropicBeta.THINKING_BINDING_CONTROLS_2026_08_01)
                 // Réponses rapides sur la montre : effort bas (la réflexion reste adaptative).
                 .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.LOW).build())
                 .addTool(BetaWebSearchTool20260318.builder()
@@ -174,8 +210,18 @@ final class ClaudeClient {
         return acc.message();
     }
 
+    private static String now() {
+        return "Heure locale : " + ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.FRANCE));
+    }
+
+    /** Message d'erreur court pour le petit écran. */
+    private static String shortText(String s) {
+        if (s == null) return "";
+        s = s.replaceAll("\\s+", " ").trim();
+        return s.length() > 90 ? s.substring(0, 87) + "…" : s;
+    }
+
     private static String systemPrompt() {
-        String now = ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.FRANCE));
         return "Tu es Claude, sur la montre connectée de l'utilisateur (Galaxy Watch, petit écran rond). "
                 + "Il te parle souvent par dictée vocale : devine les mots mal reconnus.\n"
                 + "Réponds en français, directement et brièvement : en général 1 à 4 phrases courtes. "
@@ -183,6 +229,7 @@ final class ClaudeClient {
                 + "Pas de Markdown : ni titres, ni gras, ni tableaux, ni blocs de code. "
                 + "Une liste courte avec des tirets si c'est vraiment utile.\n"
                 + "Pour la météo, l'actualité ou tout ce qui change, utilise la recherche web.\n"
-                + "Date et heure locales : " + now + " (" + TimeZone.getDefault().getID() + ").";
+                + "Chaque question se termine par l'heure locale entre parenthèses (fuseau "
+                + TimeZone.getDefault().getID() + ") : sers-t'en pour la date et l'heure, sans la répéter.";
     }
 }

@@ -66,6 +66,11 @@ WatchClaude a sa propre clé, distincte de celle d'OttoClaude : à conserver pr�
 
 ## Historique des versions
 
+### 0.6
+- **Correction : erreur 400 à la 2e question** (« Invalid `signature` in `thinking` block »). Le message système changeait à chaque minute (il contenait l'heure), ce qui invalidait la réflexion de Claude gardée dans l'historique. Il est maintenant figé pour toute la conversation, l'heure part avec chaque question, et un bloc de réflexion qui ne correspond plus (changement de modèle…) est simplement écarté.
+- Si l'API refuse quand même l'historique, la question est reposée dans une conversation neuve.
+- Messages d'erreur raccourcis pour l'écran rond.
+
 ### 0.5
 - **Haiku 5.5 par défaut** : le modèle le plus rapide et le moins cher. Opus 5.5 et Sonnet 5.5 restent au choix dans le menu > Modèle (un choix déjà fait dans le menu est conservé).
 
