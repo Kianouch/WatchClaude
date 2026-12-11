@@ -102,19 +102,18 @@ if (YesNo "Première fois avec cet ordinateur (il faut d'abord appairer) ?" $fal
 }
 
 $last = if (Test-Path $LastFile) { (Get-Content $LastFile -Raw).Trim() } else { '' }
-$lastIp = if ($last -match '^([^:]+):') { $Matches[1] } else { '' }
-$addr = Ask "Adresse:port de la montre (écran Débogage sans fil, ex. 192.168.1.20:37000 ; le port seul suffit si l'adresse n'a pas changé)" $last
-if ($addr -match '^\d+$' -and $lastIp) {
-    $addr = "${lastIp}:$addr"          # seul le port a changé
-} elseif ($addr -notmatch ':') {
-    $port = Ask 'Port'
-    $addr = "${addr}:$port"
-}
+$lastIp = ($last -split ':')[0]
+$ip = ''
+while (-not $ip) { $ip = Ask "Adresse IP de la montre (écran Débogage sans fil)" $lastIp }
+$ip = ($ip -split ':')[0]
+$port = ''
+while ($port -notmatch '^\d{2,5}$') { $port = Ask 'Port (il change à chaque activation du débogage sans fil)' }
+$addr = "${ip}:$port"
 $out = AdbRun connect $addr
 Say $out.Trim()
 if ($out -notmatch 'connected to') { Fail "Connexion impossible. La montre et l'ordinateur sont-ils sur le même Wi-Fi ? Le port a-t-il changé ?" }
 $Device = $addr
-Set-Content -Path $LastFile -Value $addr
+Set-Content -Path $LastFile -Value $ip
 $model = Shell 'getprop ro.product.model'
 Say "Montre connectée : $model" Green
 
@@ -189,12 +188,34 @@ function Read-Secret($question) {
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
 }
 
+# Petit appel gratuit (liste des modèles) pour vérifier la clé avant de l'envoyer à la montre.
+function Test-ApiKey($k) {
+    try {
+        Invoke-RestMethod 'https://api.anthropic.com/v1/models?limit=1' -Headers @{ 'x-api-key' = $k; 'anthropic-version' = '2023-06-01' } -TimeoutSec 20 | Out-Null
+        return 'ok'
+    } catch {
+        $code = 0
+        try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+        if ($code -eq 401 -or $code -eq 403) { return 'refusée' }
+        if ($code) { return "erreur $code" }
+        return 'pas de réseau'
+    }
+}
+
 Say 'WatchClaude parle directement à Claude avec ta clé API Anthropic (console.anthropic.com > API Keys).'
 Say 'Elle est enregistrée chiffrée sur la montre uniquement, jamais sur cet ordinateur.'
 while ($true) {
-    $key = Read-Secret 'Colle ta clé API (sk-ant-…, rien = garder celle de la montre)'
+    $key = Read-Secret 'Colle ta clé API (sk-ant-…). Une nouvelle clé remplace l''ancienne ; rien = garder celle de la montre'
     if (-not $key) { Say 'Clé de la montre conservée.'; break }
     if ($key -notmatch '^sk-ant-[A-Za-z0-9_\-]+$') { Say "Ça ne ressemble pas à une clé API Anthropic (sk-ant-…). Recopie-la." Yellow; continue }
+    $check = Test-ApiKey $key
+    if ($check -eq 'refusée') { Say "Clé refusée par Anthropic (invalide ou désactivée). Recolle la bonne clé." Yellow; continue }
+    if ($check -ne 'ok') {
+        Say "Impossible de vérifier la clé ($check)." Yellow
+        if (-not (YesNo "L'envoyer quand même à la montre ?" $false)) { continue }
+    } else {
+        Say 'Clé vérifiée auprès d''Anthropic.' Green
+    }
     Send-ToApp @{ api_key = $key }
     $key = $null
     Say 'Clé envoyée à la montre.' Green
